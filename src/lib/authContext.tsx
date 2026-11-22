@@ -1,5 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { auth, googleAuthProvider } from './firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { AppLang, DbUserProfile, SystemCapabilities } from '../types/comic';
@@ -48,7 +55,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshCapabilities = useCallback(async () => {
     try {
       const res = await fetch('/api/system/capabilities');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
         if (data.capabilities) {
           setCapabilities(data.capabilities);
@@ -59,7 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const syncWithServer = useCallback(async (user: User | null) => {
+  const syncWithServer = useCallback(async (user: User | null, forceRefresh = false) => {
     if (!user) {
       setIdToken(null);
       setProfile(null);
@@ -67,23 +75,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     try {
-      const token = await user.getIdToken();
+      let token = await user.getIdToken(forceRefresh);
       setIdToken(token);
-      const res = await fetch('/api/auth/me', {
+      let res = await fetch('/api/auth/me', {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) {
-        const data = await res.json();
-        setProfile(data.user);
-        if (data.user?.preferredLang === 'en' || data.user?.preferredLang === 'id') {
-          setLangState(data.user.preferredLang);
-        }
-      } else if (res.status === 401) {
-        setIdToken(null);
-        setProfile(null);
+
+      // Retry once with forced token refresh in case the cached ID token belonged to an earlier project/session
+      if (res.status === 401 && !forceRefresh) {
+        token = await user.getIdToken(true);
+        setIdToken(token);
+        res = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
       }
+
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const data = await res.json();
+        if (data.user) {
+          setProfile(data.user);
+          setAuthError(null);
+          if (data.user?.preferredLang === 'en' || data.user?.preferredLang === 'id') {
+            setLangState(data.user.preferredLang);
+          }
+          return;
+        }
+      }
+
+      const errPayload = contentType.includes('application/json')
+        ? await res.json().catch(() => ({}))
+        : {};
+      const detail =
+        typeof errPayload?.error === 'string' && errPayload.error
+          ? errPayload.error
+          : `HTTP ${res.status} (endpoint /api/auth/me tidak mengembalikan profil JSON)`;
+      setAuthError(
+        `Akun Google (${user.email || user.uid}) berhasil masuk di Firebase, namun sinkronisasi profil server gagal: ${detail}`,
+      );
+      setIdToken(null);
+      setProfile(null);
     } catch (err) {
       console.error('Failed to sync auth profile:', err);
+      setAuthError(
+        `Gagal menautkan akun Google ke server aplikasi (${err instanceof Error ? err.message : 'network error'}).`,
+      );
       setIdToken(null);
       setProfile(null);
     } finally {
@@ -93,6 +129,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void refreshCapabilities();
+    getRedirectResult(auth)
+      .then((cred) => {
+        if (cred?.user) {
+          setFirebaseUser(cred.user);
+          void syncWithServer(cred.user, true);
+        }
+      })
+      .catch((err: unknown) => {
+        const code = (err as { code?: string })?.code || '';
+        if (code && code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          const host = typeof window !== 'undefined' ? window.location.hostname : 'unknown-host';
+          setAuthError(
+            code === 'auth/unauthorized-domain'
+              ? `Domain "${host}" belum didaftarkan di Authorized Domains Firebase Authentication (proyek aktif: ${firebaseConfig.projectId}).`
+              : `Gagal menyelesaikan redirect login Google (${code}).`,
+          );
+        }
+      });
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       void syncWithServer(user);
@@ -153,7 +208,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loginInFlightRef.current = true;
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      const cred = await signInWithPopup(auth, googleAuthProvider);
+      if (cred?.user) {
+        setFirebaseUser(cred.user);
+        await syncWithServer(cred.user, true);
+      }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       // User closed or cancelled the popup — expected interactive cancellation, never throw uncaught error.
@@ -198,7 +257,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       loginInFlightRef.current = false;
     }
-  }, [lang]);
+  }, [lang, syncWithServer]);
 
   const logout = useCallback(async () => {
     setAuthError(null);

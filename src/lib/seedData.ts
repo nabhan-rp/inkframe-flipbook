@@ -597,7 +597,10 @@ export const DEFAULT_SEED_PROVIDERS: SeedDbProviderInput[] = [
     name: 'Cloud SQL PostgreSQL (Internal Runtime)',
     providerType: 'cloudsql_postgres',
     connectionMode: 'drizzle_pg_pool',
-    hostMasked: process.env.SQL_HOST ? 'cloudsql-unix-proxy://***' : '127.0.0.1:5432',
+    hostMasked:
+      typeof process !== 'undefined' && process.env?.SQL_HOST
+        ? 'cloudsql-unix-proxy://***'
+        : '127.0.0.1:5432',
     envVarRef: 'SQL_HOST / SQL_DB_NAME',
     configMeta: {
       orm: 'Drizzle ORM',

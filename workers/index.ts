@@ -1,26 +1,18 @@
-import { GoogleGenAI } from '@google/genai';
+import { handleEdgeApiRequest, type EdgeRuntimeEnv } from '../src/lib/edgeRuntimeApi';
 
-interface WorkerEnv {
-  GEMINI_API_KEY?: string;
-  PRISMA_ACCELERATE_URL?: string;
-  ORIGIN_API_BASE?: string;
+interface WorkerEnv extends EdgeRuntimeEnv {
   ASSETS?: { fetch: (req: Request) => Promise<Response> };
 }
 
 export default {
-  async fetch(request: Request, env: WorkerEnv, ctx?: { waitUntil: (p: Promise<unknown>) => void }): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx?: { waitUntil: (p: Promise<unknown>) => void },
+  ): Promise<Response> {
     const url = new URL(request.url);
 
-    if (url.pathname === '/api/health') {
-      return Response.json({
-        ok: true,
-        runtime: 'cloudflare-workers',
-        edgeDbMode: env.PRISMA_ACCELERATE_URL ? 'prisma-accelerate' : 'stateless-edge',
-        cdnEdgeCache: true,
-      });
-    }
-
-    // Cloudflare Edge Cache for /api/cdn/drive/:fileId and /api/cdn/media/:assetKey
+    // 1. Cloudflare Edge Cache for /api/cdn/drive/:fileId and /api/cdn/media/:assetKey
     if (url.pathname.startsWith('/api/cdn/') && request.method === 'GET') {
       const cache = (caches as unknown as { default?: Cache }).default;
       const cacheKey = new Request(url.toString(), { method: 'GET' });
@@ -41,11 +33,17 @@ export default {
       } else if (env.ORIGIN_API_BASE) {
         upstreamRes = await fetch(`${env.ORIGIN_API_BASE.replace(/\/$/, '')}${url.pathname}${url.search}`);
       } else {
-        return Response.json({ error: 'ORIGIN_API_BASE belum diset di Worker untuk media non-Drive.' }, { status: 404 });
+        return Response.json(
+          { error: 'ORIGIN_API_BASE belum diset di Worker untuk media non-Drive.' },
+          { status: 404 },
+        );
       }
 
       if (!upstreamRes.ok) {
-        return Response.json({ error: 'Upstream CDN tidak tersedia.' }, { status: upstreamRes.status });
+        return Response.json(
+          { error: 'Upstream CDN tidak tersedia.' },
+          { status: upstreamRes.status },
+        );
       }
 
       const headers = new Headers(upstreamRes.headers);
@@ -65,21 +63,13 @@ export default {
       return cachedResponse;
     }
 
-    if (url.pathname === '/api/ai/gemma-guide' && request.method === 'POST') {
-      if (!env.GEMINI_API_KEY) {
-        return Response.json({ error: 'GEMINI_API_KEY secret missing in Worker.' }, { status: 500 });
-      }
-      const body = (await request.json()) as { modelVariant?: string; message?: string };
-      const model =
-        body.modelVariant === 'gemma-3-27b-it' ? 'gemma-3-27b-it' : 'gemma-3-4b-it';
-      const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
-      const res = await ai.models.generateContent({
-        model,
-        contents: String(body.message || ''),
-      });
-      return Response.json({ reply: res.text || '', modelUsed: model });
+    // 2. Full /api/* handler (verifies Firebase RS256 ID tokens, serves catalog/blog/reader APIs, or proxies to ORIGIN_API_BASE)
+    if (url.pathname.startsWith('/api/')) {
+      const apiRes = await handleEdgeApiRequest(request, env, 'cloudflare-workers');
+      if (apiRes) return apiRes;
     }
 
+    // 3. Static SPA assets
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }

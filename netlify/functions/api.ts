@@ -1,55 +1,56 @@
-import { GoogleGenAI } from '@google/genai';
+import { handleEdgeApiRequest } from '../../src/lib/edgeRuntimeApi';
 
 interface NetlifyEvent {
   httpMethod: string;
   path: string;
+  rawUrl?: string;
   headers: Record<string, string | undefined>;
   body: string | null;
 }
 
 export async function handler(event: NetlifyEvent) {
   const cleanPath = event.path.replace(/^\/\.netlify\/functions\/api/, '/api');
+  const origin = event.headers.host
+    ? `https://${event.headers.host}`
+    : 'https://inkframe.netlify.app';
+  const reqUrl = event.rawUrl || `${origin}${cleanPath}`;
+  const reqHeaders = new Headers();
+  for (const [k, v] of Object.entries(event.headers || {})) {
+    if (v !== undefined) reqHeaders.set(k, v);
+  }
 
-  if (cleanPath === '/api/health') {
+  const req = new Request(reqUrl, {
+    method: event.httpMethod || 'GET',
+    headers: reqHeaders,
+    body:
+      event.httpMethod !== 'GET' && event.httpMethod !== 'HEAD' && event.body
+        ? event.body
+        : undefined,
+  });
+
+  const res = await handleEdgeApiRequest(req, {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    PRISMA_ACCELERATE_URL: process.env.PRISMA_ACCELERATE_URL,
+    ORIGIN_API_BASE: process.env.ORIGIN_API_BASE,
+    OWNER_ADMIN_EMAIL: process.env.OWNER_ADMIN_EMAIL,
+  }, 'netlify-functions');
+
+  if (!res) {
     return {
-      statusCode: 200,
+      statusCode: 404,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ok: true, runtime: 'netlify-functions' }),
+      body: JSON.stringify({ error: 'Not found' }),
     };
   }
 
-  if (cleanPath === '/api/ai/gemma-guide' && event.httpMethod === 'POST') {
-    const payload = event.body ? JSON.parse(event.body) : {};
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return {
-        statusCode: 500,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ error: 'GEMINI_API_KEY not configured on Netlify.' }),
-      };
-    }
-    const ai = new GoogleGenAI({ apiKey });
-    const model =
-      payload.modelVariant === 'gemma-3-27b-it' ? 'gemma-3-27b-it' : 'gemma-3-4b-it';
-    const result = await ai.models.generateContent({
-      model,
-      contents: String(payload.message || ''),
-    });
-    return {
-      statusCode: 200,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reply: result.text || '', modelUsed: model }),
-    };
-  }
+  const headersObj: Record<string, string> = {};
+  res.headers.forEach((v, k) => {
+    headersObj[k] = v;
+  });
 
   return {
-    statusCode: 200,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      ok: true,
-      runtime: 'netlify-functions',
-      path: cleanPath,
-      note: 'Deploy full Node container (Cloud Run / Heroku) or attach external PostgreSQL/Prisma Accelerate pooler for full SQL routes.',
-    }),
+    statusCode: res.status,
+    headers: headersObj,
+    body: await res.text(),
   };
 }

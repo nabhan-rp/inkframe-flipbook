@@ -13,6 +13,8 @@ import type { GoogleDriveBindMode } from '../types/comic';
 const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.addScope('email');
+googleAuthProvider.addScope('profile');
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
 export async function authorizeGoogleDriveAccount(
