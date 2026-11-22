@@ -1,0 +1,6 @@
+{
+  "name": "InkFrame Flipbook",
+  "description": "Game komik flipbook 3D interaktif berbasis Three.js dengan input alur cerita pemain, asisten pemandu Gemma 3 (4B & 27B), Developer Studio, Admin Server multi-database, dan dukungan serverless container.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

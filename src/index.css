@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+:root {
+  --bg-paper: #FAF8F4;
+  --bg-linen: #F2EFE9;
+  --bg-desk: #17181C;
+  --ink-primary: #141619;
+  --ink-muted: #575B63;
+  --accent-vermilion: #D9482B;
+  --accent-vermilion-hover: #BD3B21;
+  --border-hairline: rgba(20, 22, 25, 0.11);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-paper);
+    color: var(--ink-primary);
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: "Fraunces", Georgia, serif;
+  }
+
+  .font-mono-tabular {
+    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ink-paper-texture {
+  background-color: #FAF8F4;
+  background-image: radial-gradient(rgba(20, 22, 25, 0.035) 1px, transparent 0);
+  background-size: 20px 20px;
+}
+
+/* Crisp custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(20, 22, 25, 0.18);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(20, 22, 25, 0.32);
+}
