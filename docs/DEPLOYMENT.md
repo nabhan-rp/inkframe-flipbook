@@ -1,15 +1,71 @@
-# Panduan Deployment Multi-Platform & Edge CDN Caching
+# Panduan Deployment Multi-Platform, 100% Cloudflare & Self-Host
 
-Basis kode **InkFrame Flipbook** dilengkapi konfigurasi siap produksi dan lapisan caching CDN lintas platform agar aset komik, audio backsound, serta proxy **Google Drive CDN** tetap cepat dan tahan terhadap limit kuota harian di berbagai penyedia hosting.
+Basis kode **InkFrame Flipbook** mendukung arsitektur fleksibel lintas infrastruktur: **100% Cloudflare Edge (Workers + D1 + R2)**, **Cloudflare Hybrid Proxy**, **Docker Compose / VPS Self-Host**, **Google Cloud Run**, **Vercel**, **Netlify**, hingga **Heroku / Railway / Fly.io**.
 
 ---
 
-## 1. Google Cloud Run (Serverless Container — Direkomendasikan)
+## 1. 100% Cloudflare (Workers + D1 + R2 — Tanpa Server Eksternal)
+
+Cocok bagi yang ingin seluruh frontend, API, database, object storage, dan Edge CDN berjalan **100% di infrastruktur Cloudflare** dalam satu deployment `wrangler`.
+
+```bash
+# 1. Buat database D1 & bucket R2
+npx wrangler d1 create inkframe-db
+npx wrangler r2 bucket create inkframe-media
+
+# 2. Jalankan migrasi tabel D1
+npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
+
+# 3. Edit wrangler.toml: uncomment [[d1_databases]] & [[r2_buckets]] serta isi database_id
+# 4. Pasang secret API key (opsional jika AI diaktifkan) & deploy
+npx wrangler secret put GEMINI_API_KEY
+npm run build && npx wrangler deploy
+```
+
+**Yang Berjalan Otomatis di Mode 100% Cloudflare:**
+- **API Penuh**: `/api/comics` (CRUD + `.ifbk`), `/api/blog`, `/api/reader/*`, `/api/leaderboard`, `/api/admin/*` (termasuk `GET/PATCH /api/admin/runtime-config`, moderasi, & Multi-DB), `/api/backups/*`, `/api/cdn/*`.
+- **Database D1 (`env.DB`)**: Seluruh 18 tabel diinisialisasi & diisi seed awal otomatis bila kosong.
+- **Storage R2 (`env.MEDIA_BUCKET`)**: Unggahan gambar/audio Studio & snapshot backup `.ifbk` tersimpan permanen di bucket R2 dan dilayani melalui `/api/cdn/media/:assetKey` dengan header cache Cloudflare.
+- **Auth Verifier**: Verifikasi **Firebase ID Token (RS256 via WebCrypto & Google JWKS)** berjalan native di V8 Isolate tanpa `firebase-admin`.
+
+---
+
+## 2. Cloudflare Workers — Mode Hybrid Proxy (`RUNTIME_MODE=proxy`)
+
+Jika ingin tetap memakai **PostgreSQL penuh (Cloud SQL / RDS / VPS)** sebagai database utama sambil memanfaatkan Cloudflare Edge di depan:
+
+```bash
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put ORIGIN_API_BASE   # mis. https://origin-backend.domainanda.com
+# Setel RUNTIME_MODE = "proxy" di wrangler.toml [vars]
+npm run build && npx wrangler deploy
+```
+
+Seluruh `/api/*` diteruskan transparan ke `ORIGIN_API_BASE` sementara `/api/cdn/drive/*` dan aset statis SPA di-cache melalui **Cloudflare `caches.default` API**.
+
+---
+
+## 3. Self-Host: Docker Compose & Linux VPS
+
+Lihat panduan rinci di [`docs/SELF_HOSTING.md`](SELF_HOSTING.md):
+
+```bash
+# Docker Compose (App + PostgreSQL 16 + opsional MinIO S3)
+cp .env.example .env
+docker compose up -d --build
+# Atau dengan MinIO lokal:
+docker compose --profile s3 up -d --build
+```
+
+Untuk VPS Linux non-Docker, gunakan `NODE_ENV=production DISABLE_HMR=true npm start` di balik reverse proxy TLS (**Caddy** / **Nginx**) dan process manager `systemd`.
+
+---
+
+## 4. Google Cloud Run (Serverless Container)
 
 Cloud Run menjalankan container penuh (`Dockerfile`) beserta Express API, Drizzle PostgreSQL (`pg.Pool`), disk cache L2 sementara untuk CDN, serta proteksi tanpa WebSocket HMR pada port `8080` / `3000`.
 
 ```bash
-# Build & deploy langsung dari source
 gcloud run deploy inkframe-flipbook \
   --source . \
   --region asia-southeast1 \
@@ -17,26 +73,26 @@ gcloud run deploy inkframe-flipbook \
   --set-env-vars NODE_ENV=production,DISABLE_HMR=true
 ```
 
-Pastikan variabel `GEMINI_API_KEY`, `BACKUP_ENCRYPTION_KEY`, dan koneksi Cloud SQL (`--add-cloudsql-instances` beserta `SQL_*`) terpasang di konfigurasi revisi Cloud Run.
+Pastikan `GEMINI_API_KEY`, `BACKUP_ENCRYPTION_KEY`, dan koneksi Cloud SQL (`--add-cloudsql-instances` beserta `SQL_*`) atau `DATABASE_URL` terpasang pada revisi Cloud Run.
 
 ---
 
-## 2. Vercel (Serverless Functions + Vercel Edge CDN)
+## 5. Vercel (Serverless Functions + Vercel Edge CDN)
 
-Berkas `vercel.json` dan `api/index.ts` mengarahkan rute `/api/*` ke router Express (`createApiApp`), sekaligus menerapkan header Edge Caching (`Cache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800`) untuk rute `/api/cdn/*` sehingga respons proxy Google Drive di-cache di Vercel Edge Network.
+Berkas `vercel.json` dan `api/index.ts` mengarahkan rute `/api/*` ke router Express (`createApiApp`), sekaligus menerapkan header Edge Caching (`Cache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800`) untuk rute `/api/cdn/*`.
 
 ```bash
 npm i -g vercel
 vercel env add GEMINI_API_KEY
-vercel env add SQL_HOST
+vercel env add DATABASE_URL
 vercel --prod
 ```
 
 ---
 
-## 3. Netlify (Netlify Functions + Edge Cache-Control)
+## 6. Netlify (Netlify Functions + Edge Cache-Control)
 
-Berkas `netlify.toml` mengarahkan `/api/*` ke `netlify/functions/api.ts`, menyajikan SPA melalui `/index.html`, dan menetapkan header `Cache-Control` + `Netlify-CDN-Cache-Control` pada rute `/api/cdn/*` untuk meminimalkan hit API Google Drive berulang.
+Berkas `netlify.toml` mengarahkan `/api/*` ke `netlify/functions/api.ts`, menyajikan SPA melalui `/index.html`, dan menetapkan header `Cache-Control` + `Netlify-CDN-Cache-Control` pada rute `/api/cdn/*`.
 
 ```bash
 npm i -g netlify-cli
@@ -44,29 +100,13 @@ npm run build
 netlify deploy --prod
 ```
 
-Tambahkan variabel `GEMINI_API_KEY` dan kredensial PostgreSQL eksternal (Neon/Supabase) di **Site Settings -> Environment Variables**.
+Tambahkan `GEMINI_API_KEY` dan `DATABASE_URL` (atau `EXTERNAL_PG_*`) di **Site Settings → Environment Variables**.
 
 ---
 
-## 4. Cloudflare Workers (V8 Isolate + Cloudflare Edge Cache API)
+## 7. Heroku / Railway / Render / Fly.io
 
-Berkas `wrangler.toml` (`run_worker_first = ["/api/*"]`) dan `workers/index.ts` mendukung dua mode sekaligus:
-- **Mode Mandiri (*Standalone Edge*)**: Tanpa konfigurasi server terpisah, Worker otomatis melayani `/api/comics`, `/api/blog`, `/api/system/capabilities`, `/api/leaderboard`, `/api/reader/*`, serta verifikasi **Firebase ID Token (RS256 via WebCrypto & Google JWKS)** pada `/api/auth/me`.
-- **Mode Proxy Backend Penuh**: Setel secret/var `ORIGIN_API_BASE` (mis. URL Cloud Run Anda) agar seluruh rute `/api/*` diteruskan ke backend PostgreSQL penuh, sementara `/api/cdn/*` tetap di-cache melalui **Cloudflare `caches.default` API** (`s-maxage=86400`, `stale-while-revalidate=604800`).
-
-```bash
-npx wrangler secret put GEMINI_API_KEY
-# Opsional: teruskan API ke server Cloud Run / Node penuh
-npx wrangler secret put ORIGIN_API_BASE
-npm run build
-npx wrangler deploy
-```
-
----
-
-## 5. Heroku / Railway / Fly.io
-
-Repositori menyertakan `Procfile` (`web: npx tsx server.ts`).
+Repositori menyertakan `Procfile` (`web: npx tsx server.ts`) dan `Dockerfile`.
 
 ```bash
 heroku create inkframe-flipbook
@@ -74,4 +114,13 @@ heroku config:set NODE_ENV=production DISABLE_HMR=true GEMINI_API_KEY=your_key
 git push heroku main
 ```
 
-Untuk platform container lainnya (**Render**, **Railway**, **Fly.io**, **DigitalOcean App Platform**), gunakan `Dockerfile` yang telah tersedia dengan `DISABLE_HMR=true`.
+---
+
+## 8. Checklist Pasca-Deploy: Firebase Authorized Domains & Google Sign-In
+
+Jika pengguna menekan **Masuk dengan Google** lalu popup menutup tanpa menautkan akun di domain produksi baru:
+
+1. Buka **Firebase Console** (proyek `bustling-wharf-sbpf3` atau proyek Anda sendiri) → **Authentication → Settings → Authorized domains**.
+2. Tambahkan hostname domain produksi Anda (contoh: `flipbook.semangatliterasi.orgz.top` atau `inkframe-flipbook.<subdomain>.workers.dev`).
+3. Di **Google Cloud Console → APIs & Services → Credentials**, pastikan OAuth Web Client ID mengizinkan origin HTTPS domain produksi dan redirect URI `https://<projectId>.firebaseapp.com/__/auth/handler`.
+4. Untuk peran Admin awal tanpa akses DB langsung, pastikan `OWNER_ADMIN_EMAIL` di env/wrangler cocok dengan alamat Gmail pengelola.

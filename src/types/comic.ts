@@ -4,11 +4,35 @@ export type PageLayoutType = 'single' | 'split-2' | 'grid-3' | 'comic-4' | 'grid
 export type AspectRatioOption = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9' | '21:9';
 export type GemmaModelVariant = 'gemma-3-4b-it' | 'gemma-3-27b-it';
 
-export type BackupProviderType = 'local' | 's3' | 's3_compatible' | 'gcs' | 'google_drive';
+export type BackupProviderType = 'local' | 'r2' | 's3' | 's3_compatible' | 'gcs' | 'google_drive';
 export type BackupScopeMode = 'global' | 'developer_custom';
 export type DeveloperBackupPreference = 'default_global' | 'custom_dev';
 export type GoogleDriveVisibilityMode = 'hidden_appdata' | 'visible_mydrive';
 export type GoogleDriveBindMode = 'same_as_login' | 'separate_account';
+
+export type RuntimeMode = 'auto' | 'standalone' | 'proxy';
+export type DbDriverMode = 'auto' | 'postgres' | 'd1' | 'sqlite' | 'local';
+export type StorageDriverMode = 'auto' | 'r2' | 's3' | 'gcs' | 'gdrive' | 'local';
+
+export interface RuntimeConfigSnapshot {
+  platform: 'node-express' | 'cloud-run' | 'cloudflare-workers' | 'netlify-functions' | 'vercel';
+  runtimeMode: RuntimeMode;
+  activeRuntimeMode: 'standalone' | 'proxy' | 'full-server';
+  dbDriver: DbDriverMode;
+  activeDbDriver: 'postgres' | 'd1' | 'sqlite' | 'local';
+  storageDriver: StorageDriverMode;
+  activeStorageDriver: 'r2' | 's3' | 'gcs' | 'gdrive' | 'local';
+  authMode: 'firebase';
+  hasOriginProxy: boolean;
+  originApiBaseMasked: string;
+  d1Bound: boolean;
+  r2Bound: boolean;
+  postgresConfigured: boolean;
+  s3Configured: boolean;
+  configFileDetected: boolean;
+  ownerAdminEmail: string;
+  configPrecedence: string[];
+}
 
 export type TransitionStyle = 'curl-classic' | 'fade-cinematic' | 'zoom-focus' | 'slide-snap';
 export type BacksoundPreset =
@@ -188,7 +212,13 @@ export interface DbUserProfile {
 export interface DbProviderProfile {
   id: number;
   name: string;
-  providerType: 'cloudsql_postgres' | 'external_postgres' | 'firebase_firestore' | 'prisma_accelerate';
+  providerType:
+    | 'cloudsql_postgres'
+    | 'external_postgres'
+    | 'cloudflare_d1'
+    | 'sqlite_local'
+    | 'firebase_firestore'
+    | 'prisma_accelerate';
   connectionMode: string;
   hostMasked: string;
   envVarRef: string;

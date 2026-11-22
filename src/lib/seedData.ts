@@ -623,6 +623,29 @@ export const DEFAULT_SEED_PROVIDERS: SeedDbProviderInput[] = [
     },
   },
   {
+    name: 'Cloudflare D1 (Serverless Edge SQLite)',
+    providerType: 'cloudflare_d1',
+    connectionMode: 'cloudflare_d1_binding',
+    hostMasked: 'd1://binding/DB',
+    envVarRef: 'wrangler.toml [[d1_databases]]',
+    configMeta: {
+      orm: 'Cloudflare D1 SQLite',
+      edgeNative: true,
+      zeroColdStart: true,
+    },
+  },
+  {
+    name: 'Local SQLite / Persistent Vault (Self-Host)',
+    providerType: 'sqlite_local',
+    connectionMode: 'local_file_vault',
+    hostMasked: 'file://./data/inkframe-vault.json',
+    envVarRef: 'DB_DRIVER=local',
+    configMeta: {
+      mode: 'Zero-Config Self-Host',
+      persistentDisk: true,
+    },
+  },
+  {
     name: 'Firebase Cloud Firestore (NoSQL Sync)',
     providerType: 'firebase_firestore',
     connectionMode: 'firebase_sdk',

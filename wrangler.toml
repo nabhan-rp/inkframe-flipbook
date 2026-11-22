@@ -8,3 +8,27 @@ directory = "./dist"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 not_found_handling = "single-page-application"
+
+[vars]
+RUNTIME_MODE = "auto"
+DB_DRIVER = "auto"
+STORAGE_DRIVER = "auto"
+OWNER_ADMIN_EMAIL = "rohmanrudiyanto.1974@gmail.com"
+
+# ==============================================================================
+# OPSIONAL — Aktifkan Mode 100% Cloudflare (Workers + D1 + R2)
+# ==============================================================================
+# 1. Buat D1 database: npx wrangler d1 create inkframe-db
+# 2. Buat R2 bucket  : npx wrangler r2 bucket create inkframe-media
+# 3. Jalankan skema  : npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
+# 4. Uncomment blok di bawah dan isi database_id dari langkah 1, lalu:
+#    npm run build && npx wrangler deploy
+#
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "inkframe-db"
+# database_id = "<GANTI_DENGAN_D1_DATABASE_ID>"
+#
+# [[r2_buckets]]
+# binding = "MEDIA_BUCKET"
+# bucket_name = "inkframe-media"

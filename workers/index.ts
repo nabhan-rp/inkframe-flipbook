@@ -12,8 +12,8 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    // 1. Cloudflare Edge Cache for /api/cdn/drive/:fileId and /api/cdn/media/:assetKey
-    if (url.pathname.startsWith('/api/cdn/') && request.method === 'GET') {
+    // 1. Cloudflare Edge Cache for Google Drive CDN Proxy & R2 Media Proxy
+    if (url.pathname.startsWith('/api/cdn/drive/') && request.method === 'GET') {
       const cache = (caches as unknown as { default?: Cache }).default;
       const cacheKey = new Request(url.toString(), { method: 'GET' });
       if (cache) {
@@ -25,23 +25,13 @@ export default {
         }
       }
 
-      let upstreamRes: Response;
-      if (url.pathname.startsWith('/api/cdn/drive/')) {
-        const fileId = decodeURIComponent(url.pathname.replace('/api/cdn/drive/', ''));
-        const driveUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
-        upstreamRes = await fetch(driveUrl, { redirect: 'follow' });
-      } else if (env.ORIGIN_API_BASE) {
-        upstreamRes = await fetch(`${env.ORIGIN_API_BASE.replace(/\/$/, '')}${url.pathname}${url.search}`);
-      } else {
-        return Response.json(
-          { error: 'ORIGIN_API_BASE belum diset di Worker untuk media non-Drive.' },
-          { status: 404 },
-        );
-      }
+      const fileId = decodeURIComponent(url.pathname.replace('/api/cdn/drive/', ''));
+      const driveUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+      const upstreamRes = await fetch(driveUrl, { redirect: 'follow' });
 
       if (!upstreamRes.ok) {
         return Response.json(
-          { error: 'Upstream CDN tidak tersedia.' },
+          { error: 'Upstream Google Drive CDN tidak tersedia.' },
           { status: upstreamRes.status },
         );
       }
@@ -63,7 +53,7 @@ export default {
       return cachedResponse;
     }
 
-    // 2. Full /api/* handler (verifies Firebase RS256 ID tokens, serves catalog/blog/reader APIs, or proxies to ORIGIN_API_BASE)
+    // 2. Unified /api/* handler (100% Cloudflare D1+R2, Standalone Edge, or Origin Proxy)
     if (url.pathname.startsWith('/api/')) {
       const apiRes = await handleEdgeApiRequest(request, env, 'cloudflare-workers');
       if (apiRes) return apiRes;

@@ -1,0 +1,8 @@
+{
+  "$schema": "./docs/inkframe.config.schema.json",
+  "runtimeMode": "auto",
+  "dbDriver": "auto",
+  "storageDriver": "auto",
+  "originApiBase": "",
+  "ownerAdminEmail": "rohmanrudiyanto.1974@gmail.com"
+}

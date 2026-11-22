@@ -210,9 +210,9 @@ export function BackupManagerPanel({
 
       if (provider === 'local') {
         configPublic.localSubdir = localSubdir.trim() || `${scope}_${profile?.uid.slice(0, 8) || 'vault'}`;
-      } else if (provider === 's3' || provider === 's3_compatible') {
-        configPublic.bucket = bucket.trim();
-        configPublic.region = region.trim() || 'us-east-1';
+      } else if (provider === 'r2' || provider === 's3' || provider === 's3_compatible') {
+        configPublic.bucket = bucket.trim() || (provider === 'r2' ? 'inkframe-media' : '');
+        configPublic.region = region.trim() || (provider === 'r2' ? 'auto' : 'us-east-1');
         if (endpoint.trim()) configPublic.endpoint = endpoint.trim();
         configPublic.prefix = prefix.trim() || 'inkframe-backups';
         configPublic.forcePathStyle = true;
@@ -830,8 +830,9 @@ export function BackupManagerPanel({
                 className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
               >
                 <option value="local">Local / Internal Server Vault</option>
+                <option value="r2">Cloudflare R2 (Edge Binding / S3 API)</option>
                 <option value="s3">Amazon AWS S3</option>
-                <option value="s3_compatible">S3-Compatible (Cloudflare R2 / MinIO / Spaces / Wasabi)</option>
+                <option value="s3_compatible">S3-Compatible (MinIO / DO Spaces / Wasabi)</option>
                 <option value="gcs">Google Cloud Storage (GCS)</option>
               </select>
             </div>
@@ -861,17 +862,22 @@ export function BackupManagerPanel({
               </div>
             )}
 
-            {(provider === 's3' || provider === 's3_compatible') && (
+            {(provider === 'r2' || provider === 's3' || provider === 's3_compatible') && (
               <>
+                {provider === 'r2' && (
+                  <p className="text-[11px] text-[#575B63] bg-[#FAF8F4] border border-[#141619]/10 rounded-lg p-2.5 leading-relaxed">
+                    Pada Cloudflare Workers (binding <span className="font-mono-tabular">MEDIA_BUCKET</span>), Endpoint &amp; API Key bersifat opsional. Untuk Node/Docker/VPS, isi Endpoint S3 R2 dan R2 Token.
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs text-[#575B63] mb-1">Bucket Name</label>
                     <input
                       type="text"
-                      required
+                      required={provider !== 'r2'}
                       value={bucket}
                       onChange={(e) => setBucket(e.target.value)}
-                      placeholder="inkframe-backups"
+                      placeholder={provider === 'r2' ? 'inkframe-media' : 'inkframe-backups'}
                       className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
                     />
                   </div>
@@ -881,17 +887,19 @@ export function BackupManagerPanel({
                       type="text"
                       value={region}
                       onChange={(e) => setRegion(e.target.value)}
-                      placeholder="ap-southeast-1 / auto"
+                      placeholder={provider === 'r2' ? 'auto' : 'ap-southeast-1 / auto'}
                       className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
                     />
                   </div>
                 </div>
-                {provider === 's3_compatible' && (
+                {(provider === 's3_compatible' || provider === 'r2') && (
                   <div>
-                    <label className="block text-xs text-[#575B63] mb-1">Custom S3 Endpoint (HTTPS)</label>
+                    <label className="block text-xs text-[#575B63] mb-1">
+                      {provider === 'r2' ? 'R2 S3 Endpoint (Opsional di Worker)' : 'Custom S3 Endpoint (HTTPS)'}
+                    </label>
                     <input
                       type="url"
-                      required
+                      required={provider === 's3_compatible'}
                       value={endpoint}
                       onChange={(e) => setEndpoint(e.target.value)}
                       placeholder="https://<accountid>.r2.cloudflarestorage.com"
@@ -909,20 +917,24 @@ export function BackupManagerPanel({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#575B63] mb-1">Access Key ID (Terenkripsi)</label>
+                  <label className="block text-xs text-[#575B63] mb-1">
+                    Access Key ID {provider === 'r2' ? '(Opsional di Worker)' : '(Terenkripsi)'}
+                  </label>
                   <input
                     type="password"
-                    required
+                    required={provider !== 'r2'}
                     value={accessKeyId}
                     onChange={(e) => setAccessKeyId(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#575B63] mb-1">Secret Access Key (Terenkripsi)</label>
+                  <label className="block text-xs text-[#575B63] mb-1">
+                    Secret Access Key {provider === 'r2' ? '(Opsional di Worker)' : '(Terenkripsi)'}
+                  </label>
                   <input
                     type="password"
-                    required
+                    required={provider !== 'r2'}
                     value={secretAccessKey}
                     onChange={(e) => setSecretAccessKey(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"

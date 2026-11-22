@@ -26,10 +26,14 @@ import type {
   BookRatingEntry,
   ComicBookData,
   CommentPolicy,
+  DbDriverMode,
   DbProviderProfile,
   DbUserProfile,
   DeveloperAccessRequest,
   RatingReplyEntry,
+  RuntimeConfigSnapshot,
+  RuntimeMode,
+  StorageDriverMode,
   UserRole,
 } from '../types/comic';
 
@@ -40,51 +44,123 @@ interface AdminConsoleProps {
 }
 
 type AdminTab = 'overview' | 'users' | 'comics' | 'databases' | 'hosting' | 'ai_policy' | 'backups';
-type HostingPlatform = 'cloudrun' | 'vercel' | 'netlify' | 'cloudflare' | 'heroku';
+type HostingPlatform =
+  | 'cloudflare_d1'
+  | 'cloudflare'
+  | 'docker_compose'
+  | 'vps_node'
+  | 'cloudrun'
+  | 'vercel'
+  | 'netlify'
+  | 'heroku';
 
 const HOSTING_GUIDES: Record<
   HostingPlatform,
-  { title: string; runtime: string; buildCmd: string; startCmd: string; configFile: string; snippet: string }
+  { title: string; badge: string; runtime: string; buildCmd: string; startCmd: string; configFile: string; snippet: string }
 > = {
+  cloudflare_d1: {
+    title: '100% Cloudflare (Workers + D1 + R2)',
+    badge: '100% CF Edge',
+    runtime: 'Cloudflare Workers + D1 SQLite + R2 Object Storage + Edge Cache API',
+    buildCmd: 'npm run build && npx wrangler deploy',
+    startCmd: 'workers/index.ts (env.DB + env.MEDIA_BUCKET)',
+    configFile: 'wrangler.toml + drizzle/d1-schema.sql',
+    snippet: `# 1. Buat D1 Database & R2 Bucket
+npx wrangler d1 create inkframe-db
+npx wrangler r2 bucket create inkframe-media
+
+# 2. Terapkan Skema Tabel ke D1 & isi database_id di wrangler.toml
+npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
+
+# 3. Setel secret & deploy 100% di Cloudflare
+npx wrangler secret put GEMINI_API_KEY
+npm run build && npx wrangler deploy`,
+  },
+  cloudflare: {
+    title: 'Cloudflare Workers (Hybrid Proxy ke Origin)',
+    badge: 'CF Hybrid Proxy',
+    runtime: 'Cloudflare Workers Proxy -> PostgreSQL Backend Penuh + CF Cache API',
+    buildCmd: 'npm run build && npx wrangler deploy',
+    startCmd: 'workers/index.ts (RUNTIME_MODE=proxy)',
+    configFile: 'wrangler.toml',
+    snippet: `npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put ORIGIN_API_BASE
+# Setel RUNTIME_MODE="proxy" di wrangler.toml [vars]
+npm run build && npx wrangler deploy`,
+  },
+  docker_compose: {
+    title: 'Docker Compose Self-Host (App + Postgres + MinIO)',
+    badge: 'Docker Self-Host',
+    runtime: 'Container Node.js 20 + PostgreSQL 16 Alpine + Opsional MinIO S3 Vault',
+    buildCmd: 'docker compose build',
+    startCmd: 'docker compose up -d',
+    configFile: 'docker-compose.yml',
+    snippet: `# 1. Salin .env & konfigurasi deklaratif (opsional)
+cp .env.example .env
+cp inkframe.config.example.json inkframe.config.json
+
+# 2. Jalankan App + PostgreSQL (+ tambah --profile s3 untuk MinIO lokal)
+docker compose up -d
+# Atau dengan MinIO S3-Compatible:
+docker compose --profile s3 up -d`,
+  },
+  vps_node: {
+    title: 'Linux VPS Self-Host (Node.js + systemd + Caddy)',
+    badge: 'VPS Self-Host',
+    runtime: 'Ubuntu/Debian LTS · Node.js 20 · PostgreSQL/Vault · Reverse Proxy TLS',
+    buildCmd: 'npm ci && npm run build',
+    startCmd: 'NODE_ENV=production DISABLE_HMR=true npm start',
+    configFile: 'inkframe.config.json + .env',
+    snippet: `# 1. Build aplikasi & sinkronkan PostgreSQL (jika pakai Postgres)
+npm ci && npm run build
+npx drizzle-kit push --config=src/db/drizzle.config.ts
+
+# 2. Jalankan di produksi (port 3000 di balik Caddy/Nginx TLS)
+NODE_ENV=production DISABLE_HMR=true PORT=3000 npm start`,
+  },
   cloudrun: {
     title: 'Google Cloud Run (Serverless Container)',
+    badge: 'Cloud Run',
     runtime: 'Docker Node.js 20 Alpine · Port 8080 · Cloud SQL Auth Proxy',
     buildCmd: 'docker build -t gcr.io/$PROJECT_ID/inkframe-flipbook .',
     startCmd: 'npx tsx server.ts',
     configFile: 'Dockerfile',
-    snippet: `gcloud run deploy inkframe-flipbook \\\n  --source . \\\n  --region asia-southeast1 \\\n  --allow-unauthenticated \\\n  --set-env-vars NODE_ENV=production`,
+    snippet: `gcloud run deploy inkframe-flipbook \\
+  --source . \\
+  --region asia-southeast1 \\
+  --allow-unauthenticated \\
+  --set-env-vars NODE_ENV=production,DISABLE_HMR=true`,
   },
   vercel: {
     title: 'Vercel Serverless Functions',
+    badge: 'Vercel',
     runtime: 'Node.js Serverless Adapter + Static Vite Bundle (dist/)',
     buildCmd: 'npm run build',
     startCmd: 'api/index.ts (Serverless Function)',
     configFile: 'vercel.json',
-    snippet: `vercel deploy --prod\n# Env vars: GEMINI_API_KEY, EXTERNAL_PG_HOST / SQL_HOST`,
+    snippet: `vercel deploy --prod
+# Env vars: GEMINI_API_KEY, DATABASE_URL (atau EXTERNAL_PG_HOST)`,
   },
   netlify: {
     title: 'Netlify Functions & Edge CDN',
+    badge: 'Netlify',
     runtime: 'Netlify Functions v2 + Static Vite SPA',
     buildCmd: 'npm run build',
     startCmd: 'netlify/functions/api.ts',
     configFile: 'netlify.toml',
-    snippet: `netlify deploy --prod\n# Redirects /api/* -> /.netlify/functions/api/:splat`,
-  },
-  cloudflare: {
-    title: 'Cloudflare Workers (V8 Isolate Edge)',
-    runtime: 'Web Fetch Standard Handler + Prisma Accelerate / HTTP PG',
-    buildCmd: 'npm run build && npx wrangler deploy',
-    startCmd: 'workers/index.ts',
-    configFile: 'wrangler.toml',
-    snippet: `npx wrangler secret put GEMINI_API_KEY\nnpx wrangler secret put PRISMA_ACCELERATE_URL\nnpx wrangler deploy`,
+    snippet: `netlify deploy --prod
+# Redirects /api/* -> /.netlify/functions/api/:splat`,
   },
   heroku: {
     title: 'Heroku Container / Node Dyno',
-    runtime: 'Heroku-22 Node.js + Managed Heroku Postgres',
+    badge: 'Heroku',
+    runtime: 'Heroku-22 Node.js + Managed Heroku Postgres (DATABASE_URL)',
     buildCmd: 'npm run build',
     startCmd: 'web: npx tsx server.ts',
     configFile: 'Procfile',
-    snippet: `heroku create inkframe-flipbook\nheroku config:set GEMINI_API_KEY=*** NODE_ENV=production\ngit push heroku main`,
+    snippet: `heroku create inkframe-flipbook
+heroku config:set GEMINI_API_KEY=*** NODE_ENV=production DISABLE_HMR=true
+git push heroku main`,
   },
 };
 
@@ -131,8 +207,13 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
   const [dbHost, setDbHost] = useState('');
   const [dbEnvRef, setDbEnvRef] = useState('EXTERNAL_PG_HOST');
 
-  // Hosting selector
-  const [hostingPlatform, setHostingPlatform] = useState<HostingPlatform>('cloudrun');
+  // Hosting & modular runtime adapter selector
+  const [hostingPlatform, setHostingPlatform] = useState<HostingPlatform>('cloudflare_d1');
+  const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfigSnapshot | null>(null);
+  const [cfgRuntimeMode, setCfgRuntimeMode] = useState<RuntimeMode>('auto');
+  const [cfgDbDriver, setCfgDbDriver] = useState<DbDriverMode>('auto');
+  const [cfgStorageDriver, setCfgStorageDriver] = useState<StorageDriverMode>('auto');
+  const [savingRuntimeConfig, setSavingRuntimeConfig] = useState(false);
   const ifbkImportRef = useRef<HTMLInputElement | null>(null);
 
   const fetchOverview = useCallback(async () => {
@@ -150,6 +231,12 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
       setDevRequests(data.developerRequests || []);
       if (data.moderationQueue) setModQueue(data.moderationQueue);
       if (data.cdnStats) setCdnStats(data.cdnStats);
+      if (data.runtimeConfig) {
+        setRuntimeConfig(data.runtimeConfig as RuntimeConfigSnapshot);
+        setCfgRuntimeMode(data.runtimeConfig.runtimeMode || 'auto');
+        setCfgDbDriver(data.runtimeConfig.dbDriver || 'auto');
+        setCfgStorageDriver(data.runtimeConfig.storageDriver || 'auto');
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data admin.');
     } finally {
@@ -266,6 +353,33 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
     if (res.ok) {
       setNotice('Profil database aktif diperbarui.');
       await fetchOverview();
+    }
+  };
+
+  const handleSaveRuntimeConfig = async () => {
+    setError(null);
+    setNotice(null);
+    setSavingRuntimeConfig(true);
+    try {
+      const res = await authFetch('/api/admin/runtime-config', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          runtimeMode: cfgRuntimeMode,
+          dbDriver: cfgDbDriver,
+          storageDriver: cfgStorageDriver,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan override adapter runtime.');
+      if (data.runtimeConfig) {
+        setRuntimeConfig(data.runtimeConfig as RuntimeConfigSnapshot);
+      }
+      setNotice('Override adapter runtime/DB/storage berhasil diterapkan. Env vars tetap memiliki prioritas tertinggi.');
+      await fetchOverview();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Gagal memperbarui konfigurasi runtime.');
+    } finally {
+      setSavingRuntimeConfig(false);
     }
   };
 
@@ -474,167 +588,273 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
 
       {loading && <div className="text-xs font-mono-tabular text-[#575B63]">Memuat data server...</div>}
 
-      {/* TAB: MULTI-DATABASE MANAGER */}
+      {/* TAB: MULTI-DATABASE MANAGER & MODULAR RUNTIME ADAPTERS */}
       {tab === 'databases' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 space-y-3">
-            <h2 className="font-display text-lg font-semibold">
-              {lang === 'en'
-                ? 'Managed Database Providers (PostgreSQL · Firebase · Prisma)'
-                : 'Profil Koneksi Database Terkelola (PostgreSQL · Firebase · Prisma)'}
-            </h2>
-            <div className="space-y-3">
-              {providers.map((p) => (
-                <div
-                  key={p.id}
-                  className="bg-[#F2EFE9] border border-[#141619]/12 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Database className="w-4 h-4 text-[#D9482B] shrink-0" />
-                      <span className="font-semibold text-sm truncate">{p.name}</span>
-                      {p.isActive && (
-                        <span className="text-[11px] font-mono-tabular text-[#15803D] font-semibold">
-                          · AKTIF
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs font-mono-tabular text-[#575B63] truncate">
-                      {p.providerType} · {p.connectionMode} · {p.hostMasked}
-                    </div>
-                    <div className="text-xs text-[#575B63] flex items-center gap-3">
-                      <span>Env: {p.envVarRef}</span>
-                      <span>·</span>
-                      <span className="font-mono-tabular">
-                        Status: {p.lastHealthStatus} ({p.lastLatencyMs}ms)
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleTestDb(p.id)}
-                      className="px-3 py-1.5 text-xs font-medium bg-[#FAF8F4] border border-[#141619]/15 rounded-lg hover:bg-[#E7E2D8] flex items-center gap-1"
-                    >
-                      <Activity className="w-3.5 h-3.5" />
-                      <span>Uji</span>
-                    </button>
-                    {!p.isActive && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => void handleActivateDb(p.id)}
-                          className="px-3 py-1.5 text-xs font-medium bg-[#141619] text-white rounded-lg hover:bg-[#2A2D33] flex items-center gap-1"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Aktifkan</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteDb(p.id)}
-                          className="p-1.5 text-[#B91C1C] hover:bg-[#FEE2E2] rounded-lg"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
-                  </div>
+        <div className="space-y-6">
+          {/* Active Runtime & Adapter Switcher */}
+          <div className="bg-[#F2EFE9] border border-[#141619]/12 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#D9482B]">
+                  MODULAR RUNTIME · DB · STORAGE RESOLVER
+                </p>
+                <h2 className="font-display text-lg font-semibold mt-0.5">
+                  {lang === 'en'
+                    ? 'Active Adapter Diagnostics & Runtime Switcher'
+                    : 'Diagnostik Adapter Aktif & Pengalih Runtime'}
+                </h2>
+                <p className="text-xs text-[#575B63] mt-0.5">
+                  Prioritas resolusi: <span className="font-mono-tabular text-[#141619]">Environment Variables → inkframe.config.json → Admin Override</span>
+                </p>
+              </div>
+              {runtimeConfig && (
+                <div className="text-xs font-mono-tabular text-[#575B63] flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>Platform: <strong className="text-[#141619]">{runtimeConfig.platform}</strong></span>
+                  <span>·</span>
+                  <span>Mode: <strong className="text-[#141619]">{runtimeConfig.activeRuntimeMode}</strong></span>
+                  <span>·</span>
+                  <span>DB: <strong className="text-[#15803D]">{runtimeConfig.activeDbDriver}</strong></span>
+                  <span>·</span>
+                  <span>Storage: <strong className="text-[#15803D]">{runtimeConfig.activeStorageDriver}</strong></span>
                 </div>
-              ))}
+              )}
+            </div>
+
+            {runtimeConfig && (
+              <div className="bg-[#FAF8F4] border border-[#141619]/10 rounded-lg px-3.5 py-2.5 text-[11px] font-mono-tabular text-[#575B63] flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>D1 Binding: {runtimeConfig.d1Bound ? 'TERDETEKSI' : 'Tidak'}</span>
+                <span>·</span>
+                <span>R2 Binding: {runtimeConfig.r2Bound ? 'TERDETEKSI' : 'Tidak'}</span>
+                <span>·</span>
+                <span>Postgres Env: {runtimeConfig.postgresConfigured ? 'TERKONFIGURASI' : 'Tidak'}</span>
+                <span>·</span>
+                <span>inkframe.config.json: {runtimeConfig.configFileDetected ? 'AKTIF' : 'Tidak ditemukan'}</span>
+                {runtimeConfig.hasOriginProxy && (
+                  <>
+                    <span>·</span>
+                    <span>Origin Proxy: {runtimeConfig.originApiBaseMasked}</span>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+              <div>
+                <label className="block text-xs text-[#575B63] mb-1">RUNTIME_MODE</label>
+                <select
+                  value={cfgRuntimeMode}
+                  onChange={(e) => setCfgRuntimeMode(e.target.value as RuntimeMode)}
+                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                >
+                  <option value="auto">auto (Deteksi Cerdas)</option>
+                  <option value="standalone">standalone (Mandiri Edge/Local)</option>
+                  <option value="proxy">proxy (Teruskan ORIGIN_API_BASE)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-[#575B63] mb-1">DB_DRIVER</label>
+                <select
+                  value={cfgDbDriver}
+                  onChange={(e) => setCfgDbDriver(e.target.value as DbDriverMode)}
+                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                >
+                  <option value="auto">auto (D1 / Postgres / Vault)</option>
+                  <option value="d1">d1 (Cloudflare D1 Edge SQLite)</option>
+                  <option value="postgres">postgres (DATABASE_URL / SQL_*)</option>
+                  <option value="sqlite">sqlite (Local SQLite / Vault)</option>
+                  <option value="local">local (Persistent JSON Vault)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-[#575B63] mb-1">STORAGE_DRIVER</label>
+                <select
+                  value={cfgStorageDriver}
+                  onChange={(e) => setCfgStorageDriver(e.target.value as StorageDriverMode)}
+                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                >
+                  <option value="auto">auto (R2 / S3 / Local)</option>
+                  <option value="r2">r2 (Cloudflare R2 Bucket)</option>
+                  <option value="s3">s3 (AWS S3 / MinIO / Compatible)</option>
+                  <option value="gcs">gcs (Google Cloud Storage)</option>
+                  <option value="gdrive">gdrive (Google Drive Auto-Public)</option>
+                  <option value="local">local (Disk Server Lokal)</option>
+                </select>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  disabled={savingRuntimeConfig}
+                  onClick={() => void handleSaveRuntimeConfig()}
+                  className="w-full py-2 px-4 text-xs font-semibold bg-[#141619] text-[#FAF8F4] rounded-lg hover:bg-[#2A2D33] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {savingRuntimeConfig ? 'Menyimpan...' : 'Terapkan Override'}
+                </button>
+              </div>
             </div>
           </div>
 
-          <form
-            onSubmit={handleAddDb}
-            className="lg:col-span-5 bg-[#F2EFE9] border border-[#141619]/12 rounded-xl p-5 space-y-3.5"
-          >
-            <h3 className="font-display text-base font-semibold">
-              {lang === 'en' ? 'Register Database Connection Profile' : 'Tambah Profil Database Baru'}
-            </h3>
-            <p className="text-xs text-[#575B63] leading-relaxed">
-              Kredensial rahasia dibaca langsung dari variabel lingkungan server agar tidak pernah terekspos ke browser.
-            </p>
-            <div>
-              <label className="block text-xs text-[#575B63] mb-1">Nama Profil</label>
-              <input
-                type="text"
-                required
-                value={dbName}
-                onChange={(e) => setDbName(e.target.value)}
-                placeholder="mis. Neon PostgreSQL Production"
-                className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-[#575B63] mb-1">Tipe Provider</label>
-              <select
-                value={dbType}
-                onChange={(e) => setDbType(e.target.value as DbProviderProfile['providerType'])}
-                className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
-              >
-                <option value="external_postgres">External PostgreSQL (Supabase / Neon / RDS)</option>
-                <option value="cloudsql_postgres">Cloud SQL PostgreSQL (Internal)</option>
-                <option value="firebase_firestore">Firebase Cloud Firestore</option>
-                <option value="prisma_accelerate">Prisma DB / Prisma Accelerate</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-xs text-[#575B63] mb-1">Mode Driver</label>
-                <input
-                  type="text"
-                  value={dbMode}
-                  onChange={(e) => setDbMode(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
-                />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7 space-y-3">
+              <h2 className="font-display text-lg font-semibold">
+                {lang === 'en'
+                  ? 'Managed Database Providers (D1 · PostgreSQL · SQLite · Firebase)'
+                  : 'Profil Koneksi Database Terkelola (D1 · PostgreSQL · SQLite · Firebase)'}
+              </h2>
+              <div className="space-y-3">
+                {providers.map((p) => (
+                  <div
+                    key={p.id}
+                    className="bg-[#F2EFE9] border border-[#141619]/12 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <Database className="w-4 h-4 text-[#D9482B] shrink-0" />
+                        <span className="font-semibold text-sm truncate">{p.name}</span>
+                        {p.isActive && (
+                          <span className="text-[11px] font-mono-tabular text-[#15803D] font-semibold">
+                            · AKTIF
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-mono-tabular text-[#575B63] truncate">
+                        {p.providerType} · {p.connectionMode} · {p.hostMasked}
+                      </div>
+                      <div className="text-xs text-[#575B63] flex items-center gap-3">
+                        <span>Env: {p.envVarRef}</span>
+                        <span>·</span>
+                        <span className="font-mono-tabular">
+                          Status: {p.lastHealthStatus} ({p.lastLatencyMs}ms)
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleTestDb(p.id)}
+                        className="px-3 py-1.5 text-xs font-medium bg-[#FAF8F4] border border-[#141619]/15 rounded-lg hover:bg-[#E7E2D8] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Activity className="w-3.5 h-3.5" />
+                        <span>Uji</span>
+                      </button>
+                      {!p.isActive && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleActivateDb(p.id)}
+                            className="px-3 py-1.5 text-xs font-medium bg-[#141619] text-white rounded-lg hover:bg-[#2A2D33] flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Aktifkan</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteDb(p.id)}
+                            className="p-1.5 text-[#B91C1C] hover:bg-[#FEE2E2] rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div>
-                <label className="block text-xs text-[#575B63] mb-1">Variabel Env Server</label>
-                <input
-                  type="text"
-                  value={dbEnvRef}
-                  onChange={(e) => setDbEnvRef(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
-                />
-              </div>
             </div>
-            <div>
-              <label className="block text-xs text-[#575B63] mb-1">Endpoint / Host Display</label>
-              <input
-                type="text"
-                value={dbHost}
-                onChange={(e) => setDbHost(e.target.value)}
-                placeholder="db.neon.tech:5432/inkframe"
-                className="w-full px-3 py-2 text-sm font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full py-2.5 text-xs font-medium bg-[#D9482B] text-white rounded-lg hover:bg-[#BD3B21] flex items-center justify-center gap-1.5"
+
+            <form
+              onSubmit={handleAddDb}
+              className="lg:col-span-5 bg-[#F2EFE9] border border-[#141619]/12 rounded-xl p-5 space-y-3.5"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Simpan Profil Database</span>
-            </button>
-          </form>
+              <h3 className="font-display text-base font-semibold">
+                {lang === 'en' ? 'Register Database Connection Profile' : 'Tambah Profil Database Baru'}
+              </h3>
+              <p className="text-xs text-[#575B63] leading-relaxed">
+                Kredensial rahasia dibaca langsung dari variabel lingkungan server agar tidak pernah terekspos ke browser.
+              </p>
+              <div>
+                <label className="block text-xs text-[#575B63] mb-1">Nama Profil</label>
+                <input
+                  type="text"
+                  required
+                  value={dbName}
+                  onChange={(e) => setDbName(e.target.value)}
+                  placeholder="mis. Cloudflare D1 Production"
+                  className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#575B63] mb-1">Tipe Provider</label>
+                <select
+                  value={dbType}
+                  onChange={(e) => setDbType(e.target.value as DbProviderProfile['providerType'])}
+                  className="w-full px-3 py-2 text-sm bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                >
+                  <option value="external_postgres">External PostgreSQL (DATABASE_URL / Supabase / Neon / Docker)</option>
+                  <option value="cloudflare_d1">Cloudflare D1 (Serverless Edge SQLite)</option>
+                  <option value="sqlite_local">Local SQLite / Persistent Vault (Self-Host)</option>
+                  <option value="cloudsql_postgres">Cloud SQL PostgreSQL (Internal)</option>
+                  <option value="firebase_firestore">Firebase Cloud Firestore</option>
+                  <option value="prisma_accelerate">Prisma DB / Prisma Accelerate</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs text-[#575B63] mb-1">Mode Driver</label>
+                  <input
+                    type="text"
+                    value={dbMode}
+                    onChange={(e) => setDbMode(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#575B63] mb-1">Variabel Env Server</label>
+                  <input
+                    type="text"
+                    value={dbEnvRef}
+                    onChange={(e) => setDbEnvRef(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-[#575B63] mb-1">Endpoint / Host Display</label>
+                <input
+                  type="text"
+                  value={dbHost}
+                  onChange={(e) => setDbHost(e.target.value)}
+                  placeholder="db.neon.tech:5432/inkframe atau env.DB"
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-[#FAF8F4] border border-[#141619]/15 rounded-lg"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2.5 text-xs font-medium bg-[#D9482B] text-white rounded-lg hover:bg-[#BD3B21] flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Simpan Profil Database</span>
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
-      {/* TAB: SERVERLESS & CONTAINER DEPLOYMENT */}
+      {/* TAB: SERVERLESS, SELF-HOST & CONTAINER DEPLOYMENT */}
       {tab === 'hosting' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="flex flex-wrap gap-2">
             {(Object.keys(HOSTING_GUIDES) as HostingPlatform[]).map((plat) => (
               <button
                 key={plat}
                 type="button"
                 onClick={() => setHostingPlatform(plat)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-medium border transition-colors ${
+                className={`px-3.5 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   hostingPlatform === plat
                     ? 'bg-[#141619] text-white border-[#141619]'
                     : 'bg-[#F2EFE9] text-[#141619] border-[#141619]/15 hover:bg-[#E7E2D8]'
                 }`}
               >
-                {HOSTING_GUIDES[plat].title.split(' ')[0]} · {plat.toUpperCase()}
+                {HOSTING_GUIDES[plat].badge}
               </button>
             ))}
           </div>
@@ -654,7 +874,7 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
                   void navigator.clipboard.writeText(activeHostGuide.snippet);
                   setNotice(`Perintah deployment ${activeHostGuide.configFile} disalin ke clipboard.`);
                 }}
-                className="px-3 py-1.5 text-xs font-medium bg-[#FAF8F4] border border-[#141619]/15 rounded-lg hover:bg-[#E7E2D8] flex items-center gap-1.5"
+                className="px-3 py-1.5 text-xs font-medium bg-[#FAF8F4] border border-[#141619]/15 rounded-lg hover:bg-[#E7E2D8] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>Salin CLI</span>
@@ -679,6 +899,87 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
             <pre className="bg-[#141619] text-[#FAF8F4] p-4 rounded-xl text-xs font-mono-tabular overflow-x-auto">
               {activeHostGuide.snippet}
             </pre>
+          </div>
+
+          {/* Interactive Self-Host Config Generator */}
+          <div className="bg-[#F2EFE9] border border-[#141619]/12 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-semibold">
+                  Generator Konfigurasi Portabel (inkframe.config.json &amp; .env)
+                </h3>
+                <p className="text-xs text-[#575B63] mt-0.5">
+                  Salin templat deklaratif sesuai pilihan adapter Anda untuk deployment self-host maupun Cloudflare.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const jsonConfig = JSON.stringify(
+                      {
+                        runtimeMode: cfgRuntimeMode,
+                        dbDriver: cfgDbDriver,
+                        storageDriver: cfgStorageDriver,
+                        originApiBase: '',
+                        ownerAdminEmail: runtimeConfig?.ownerAdminEmail || 'admin@example.com',
+                      },
+                      null,
+                      2,
+                    );
+                    void navigator.clipboard.writeText(jsonConfig);
+                    setNotice('Templat inkframe.config.json disalin ke clipboard.');
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium bg-[#141619] text-[#FAF8F4] rounded-lg hover:bg-[#2A2D33] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin inkframe.config.json</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const envLines = [
+                      `RUNTIME_MODE=${cfgRuntimeMode}`,
+                      `DB_DRIVER=${cfgDbDriver}`,
+                      `STORAGE_DRIVER=${cfgStorageDriver}`,
+                      `DATABASE_URL=postgresql://inkframe:secret@localhost:5432/inkframe`,
+                      `OWNER_ADMIN_EMAIL=${runtimeConfig?.ownerAdminEmail || 'admin@example.com'}`,
+                      `DISABLE_HMR=true`,
+                    ].join('\n');
+                    void navigator.clipboard.writeText(envLines);
+                    setNotice('Templat .env self-host disalin ke clipboard.');
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium bg-[#FAF8F4] border border-[#141619]/15 rounded-lg hover:bg-[#E7E2D8] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin .env</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <pre className="bg-[#141619] text-[#FAF8F4] p-3.5 rounded-lg text-xs font-mono-tabular overflow-x-auto">
+{JSON.stringify(
+  {
+    runtimeMode: cfgRuntimeMode,
+    dbDriver: cfgDbDriver,
+    storageDriver: cfgStorageDriver,
+    originApiBase: '',
+    ownerAdminEmail: runtimeConfig?.ownerAdminEmail || 'admin@example.com',
+  },
+  null,
+  2,
+)}
+              </pre>
+              <pre className="bg-[#141619] text-[#FAF8F4] p-3.5 rounded-lg text-xs font-mono-tabular overflow-x-auto">
+{`RUNTIME_MODE=${cfgRuntimeMode}
+DB_DRIVER=${cfgDbDriver}
+STORAGE_DRIVER=${cfgStorageDriver}
+DATABASE_URL=postgresql://inkframe:secret@localhost:5432/inkframe
+OWNER_ADMIN_EMAIL=${runtimeConfig?.ownerAdminEmail || 'admin@example.com'}
+DISABLE_HMR=true`}
+              </pre>
+            </div>
           </div>
         </div>
       )}

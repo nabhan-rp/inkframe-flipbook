@@ -1,0 +1,63 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: inkframe-flipbook
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:8080"
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      DISABLE_HMR: "true"
+      RUNTIME_MODE: ${RUNTIME_MODE:-standalone}
+      DB_DRIVER: ${DB_DRIVER:-postgres}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      DATABASE_URL: ${DATABASE_URL:-postgres://inkframe:inkframe_secret@postgres:5432/inkframe}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-change-me-32-char-random-secret-key}
+      OWNER_ADMIN_EMAIL: ${OWNER_ADMIN_EMAIL:-rohmanrudiyanto.1974@gmail.com}
+    volumes:
+      - inkframe_data:/app/data
+      - inkframe_backups:/app/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: inkframe-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inkframe}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-inkframe_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-inkframe}
+    volumes:
+      - inkframe_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-inkframe} -d ${POSTGRES_DB:-inkframe}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: inkframe-minio
+    profiles: ["s3"]
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-inkframe_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-inkframe_minio_secret}
+    volumes:
+      - inkframe_minio:/data
+
+volumes:
+  inkframe_pgdata:
+  inkframe_data:
+  inkframe_backups:
+  inkframe_minio:

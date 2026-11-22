@@ -1,6 +1,6 @@
-# InkFrame Flipbook — Interactive 3D Comic, EdTech APE & Story Studio
+# InkFrame Flipbook — Interactive 3D Comic, EdTech APE & Modular Studio
 
-Platform buku komik & modul edukasi **3D interaktif** berbasis WebGL (**Three.js**) dengan fisika lengkung halaman nyata, **Visual Drag-and-Drop Studio** (Mode Sederhana & Mode Lanjutan), **Alat Permainan Edukatif (APE)** untuk Matematika, Kuis, & Pemrograman Dasar SD, **Google Drive CDN + Edge Cache**, gamifikasi pembaca, ulasan publik bersarang, **Blog & Berita**, **Asisten Gemma 3**, serta **Admin Governance Matrix** dan backup multi-destinasi.
+Platform buku komik & modul edukasi **3D interaktif** berbasis WebGL (**Three.js**) dengan fisika lengkung halaman nyata, **Visual Drag-and-Drop Studio** (Mode Sederhana & Mode Lanjutan), **Alat Permainan Edukatif (APE)** untuk Matematika, Kuis, & Pemrograman Dasar SD, **Arsitektur Hybrid Multi-Database & Multi-Storage**, gamifikasi pembaca, ulasan publik bersarang, **Blog & Berita**, **Asisten Gemma 3**, serta **Admin Governance Matrix** dan backup multi-destinasi.
 
 ---
 
@@ -19,24 +19,19 @@ Platform buku komik & modul edukasi **3D interaktif** berbasis WebGL (**Three.js
      - **Kuis Interaktif** (pilihan ganda & isian numerik dengan pembahasan langsung).
      - **Pemrograman Dasar Anak SD (Robot Lumi)** berbasis blok logika visual (`MAJU`, `BELOK_KANAN`, `BELOK_KIRI`, `ULANGI_2X`, `LOMPAT`) dengan simulasi grid animasi 2D.
 
-3. **Google Drive CDN (Auto-Public) & Multi-Tier Edge Cache**
-   - Setiap media (gambar komik, sampul blog, audio backsound) yang diunggah ke Google Drive otomatis disetel izinnya ke **`anyone` (`reader`)** agar bebas error akses lintas domain.
-   - Proxy CDN terpadu (`/api/cdn/drive/:fileId` dan `/api/cdn/media/:assetKey`) menggunakan **3 lapis cache**: LRU Memory Cache → Persistent Disk Vault → Edge CDN HTTP Header (`Cache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800`) beserta mekanisme **stale-on-rate-limit** untuk mencegah limit kuota download harian Google Drive di Cloud Run, Vercel, Netlify, dan Cloudflare Workers.
+3. **Arsitektur Portabel & Fleksibel untuk Self-Host Maupun Edge (Zero Lock-In)**
+   - **3 Lapis Kontrol Konfigurasi**: `Environment Variables` → berkas deklaratif `inkframe.config.json` → **Admin Server UI** (`RUNTIME_MODE`, `DB_DRIVER`, `STORAGE_DRIVER`).
+   - **Hybrid Database Adapter**: Berjalan mulus di **Cloudflare D1** (`drizzle/d1-schema.sql`), **PostgreSQL** (`DATABASE_URL` untuk Docker/Neon/Supabase/RDS/Heroku maupun `SQL_*` Cloud SQL & `EXTERNAL_PG_*`), **Local SQLite / Persistent Vault**, serta **Prisma Accelerate / Firestore**.
+   - **Multi-Driver Media CDN & Backup `.ifbk`**: **Cloudflare R2** (binding Worker native `MEDIA_BUCKET` maupun S3 API), **AWS S3 / MinIO / S3-Compatible**, **Google Cloud Storage**, **Google Drive (Auto-Public CDN + Hidden AppData/My Drive)**, dan **Disk Server Lokal**.
+   - **Multi-Tier Edge Cache**: LRU Memory Cache → Persistent Vault/R2 → Edge CDN (`Cache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800`) + *stale-on-rate-limit*.
 
 4. **Gamifikasi Pembaca, Papan Peringkat, Ulasan & Blog/Berita**
    - **Portal Pembaca (`Peringkat & Profil`)**: XP, Level, Streak harian, Lencana (*Badges*), grafik batang aktivitas baca 7 hari (SVG), progres halaman per buku, daftar **Simpan Buku (Bookmarks)**, dan **Papan Peringkat Global**.
-   - **Ulasan Bintang & Balasan Publik Bersarang**: Pembaca, Developer, dan Admin dapat memberi rating 1–5 bintang serta berdiskusi secara terbuka pada ulasan buku.
-   - **Blog & Berita**: Artikel kategori berita/edukasi/rilis dengan editor WYSIWYG, komentar bersarang publik, serta asisten riset **Google Search Grounding** (saat fitur AI aktif).
-   - **Alur Permohonan Developer & Bagikan Sosial**: Pengguna terlogin dapat mengajukan akses Developer dari halaman Profil, serta membagikan halaman komik aktif ke **X**, **WhatsApp**, atau salin tautan.
+   - **Ulasan Bintang & Balasan Publik Bersarang** serta **Blog & Berita** dengan editor WYSIWYG dan riset **Google Search Grounding** (saat fitur AI aktif).
 
-5. **Multi-File Importer, Arsip `.ifbk` & Backup Multi-Destinasi**
-   - Konversi 1–10 dokumen sekaligus (`.pdf`, `.epub`, `.docx`, `.doc`, `.pptx`, `.ppt`, `.rtf`, `.txt`, `.md`, `.html`) secara langsung atau diringkas **Gemma 3**; ekspor/impor bundel kustom **`.ifbk`** berverifikasi SHA-256.
-   - Backup multi-destinasi (*Global Config* & *Developer Custom Config*): Local Vault, AWS S3, S3-Compatible (R2/MinIO), Google Cloud Storage, dan Google Drive terisolasi (*Hidden AppData* / *My Drive*, terenkripsi AES-256-GCM di DB).
-
-6. **Konsol Admin Server: Matriks Kebijakan & Keamanan Cloud Run**
-   - **Matriks Kebijakan Dinamis**: Mengatur alur publikasi buku Developer (`moderation_first` / `direct_publish`), izin buat Blog (`admin_only` / `admin_dev` / `all_logged_in`), dan moderasi komentar (`open_logged_in` / `moderated`), ditambah **2 Saklar AI** (*Master AI* & *Rangkum Dokumen AI*).
-   - **Antrean Moderasi & Pembersihan Cache CDN**: Persetujuan pengajuan peran Developer, kurasi status komik/blog/komentar, dan pembersihan Edge Cache CDN.
-   - **Mobile-First & Cloud Run Hardened**: Navbar responsif dengan laci menu hamburger (≥44px target sentuh) serta Vite WebSocket/HMR dinonaktifkan bersih pada runtime proxy Cloud Run sehingga konsol bebas error *WebSocket closed without opened*.
+5. **Multi-File Importer, Arsip `.ifbk` & Konsol Admin Server**
+   - Konversi 1–10 dokumen sekaligus (`.pdf`, `.epub`, `.docx`, `.doc`, `.pptx`, `.ppt`, `.rtf`, `.txt`, `.md`, `.html`) langsung atau diringkas **Gemma 3**; ekspor/impor bundel kustom **`.ifbk`** berverifikasi SHA-256.
+   - **Admin Console & Config Generator**: Matriks Kebijakan (*Book Publish*, *Blog Create*, *Comment Policy*, *2 Saklar AI*), pengalih adapter runtime/DB/storage, dan generator `inkframe.config.json` / `.env` langsung di UI.
 
 ---
 
@@ -44,27 +39,41 @@ Platform buku komik & modul edukasi **3D interaktif** berbasis WebGL (**Three.js
 
 | Dokumen | Fokus Bahasan |
 | :--- | :--- |
-| [`docs/INSTALLATION.md`](docs/INSTALLATION.md) | Instalasi lokal, `.env`, Firebase Auth, & penyetelan Cloud Run HMR/WebSocket |
-| [`docs/DATABASE_GUIDE.md`](docs/DATABASE_GUIDE.md) | Skema PostgreSQL/Drizzle lengkap (komik, kustomisasi, APE, blog, gamifikasi, CDN) |
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Deployment & Edge Cache Header untuk Cloud Run, Vercel, Netlify, Cloudflare Workers, & Heroku |
-| [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) | Panduan Visual Studio, skema JSON APE/TextBox, REST API lengkap, & CDN Proxy |
+| [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | **Panduan Self-Hosting lengkap**: prioritas 3-lapis config, Docker Compose (App + Postgres + MinIO), Linux VPS + systemd + Caddy/Nginx, 100% Cloudflare, & checklist domain Firebase |
+| [`docs/INSTALLATION.md`](docs/INSTALLATION.md) | Instalasi lokal, semua variabel `.env`, `inkframe.config.json`, Firebase Auth, & penyetelan HMR/WebSocket |
+| [`docs/DATABASE_GUIDE.md`](docs/DATABASE_GUIDE.md) | Arsitektur Hybrid Adapter: **Cloudflare D1** (`drizzle/d1-schema.sql`), **PostgreSQL** (`DATABASE_URL`/`SQL_*`), **Local SQLite/Vault**, Prisma Accelerate, & Firestore |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Deployment **100% Cloudflare (Workers + D1 + R2)** vs Hybrid Proxy, Docker Compose, VPS, Cloud Run, Vercel, Netlify, & Heroku |
+| [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) | Panduan Visual Studio, Runtime Config Resolver, Driver Storage/CDN (`r2`, `s3`, `gcs`, `gdrive`, `local`), & REST API lengkap |
 
 ---
 
-## Quick Start (Lokal)
+## Quick Start
+
+### 1. Lokal / Node.js Development
 
 ```bash
-# 1. Pasang dependensi
 npm install
-
-# 2. Salin templat variabel lingkungan dan isi kredensial server
 cp .env.example .env
-
-# 3. Dorong skema PostgreSQL menggunakan Drizzle Kit
+# Opsional untuk Postgres lokal:
 npx drizzle-kit push --config=src/db/drizzle.config.ts
-
-# 4. Jalankan server pengembangan (Express + Vite pada port 3000)
 npm run dev
 ```
 
-Buka `http://localhost:3000` di peramban. Login dengan Google untuk menyinkronkan bookmark, XP papan peringkat, ulasan, pengajuan Developer, dan Studio.
+### 2. Self-Host Cepat dengan Docker Compose (App + Postgres + Opsional MinIO)
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+# Tambah --profile s3 jika ingin menyalakan MinIO S3-Compatible lokal:
+docker compose --profile s3 up -d --build
+```
+
+### 3. 100% Cloudflare Edge (Workers + D1 + R2)
+
+```bash
+npx wrangler d1 create inkframe-db
+npx wrangler r2 bucket create inkframe-media
+npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
+# Uncomment [[d1_databases]] & [[r2_buckets]] di wrangler.toml, lalu:
+npm run build && npx wrangler deploy
+```

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InkFrame Flipbook Portable Runtime Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "runtimeMode": {
+      "type": "string",
+      "enum": ["auto", "standalone", "proxy"],
+      "default": "auto",
+      "description": "API execution mode: auto, standalone (local/edge), or proxy (forward /api/* to originApiBase)."
+    },
+    "dbDriver": {
+      "type": "string",
+      "enum": ["auto", "postgres", "d1", "sqlite", "local"],
+      "default": "auto",
+      "description": "Database adapter driver."
+    },
+    "storageDriver": {
+      "type": "string",
+      "enum": ["auto", "r2", "s3", "gcs", "gdrive", "local"],
+      "default": "auto",
+      "description": "Default object storage driver for CDN media and .ifbk backups."
+    },
+    "originApiBase": {
+      "type": "string",
+      "default": "",
+      "description": "Origin API base URL used when runtimeMode is proxy."
+    },
+    "ownerAdminEmail": {
+      "type": "string",
+      "format": "email",
+      "description": "Owner Google account email auto-assigned the admin role on sign-in."
+    }
+  }
+}

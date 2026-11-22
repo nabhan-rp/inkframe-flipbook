@@ -1,4 +1,6 @@
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import { sql } from 'drizzle-orm';
 import { db, pool } from '../db/index.ts';
 import {
@@ -103,6 +105,13 @@ import {
 } from '../lib/cdnCache.ts';
 import { sanitizeSafeHtml, stripHtmlToPlainText } from '../lib/sanitizeHtml.ts';
 import { sha256Buffer } from '../lib/cryptoVault.ts';
+import {
+  normalizeDbDriver,
+  normalizeRuntimeMode,
+  normalizeStorageDriver,
+  resolveRuntimeConfig,
+  type DeclarativeRuntimeOverrides,
+} from '../lib/runtimeConfig.ts';
 import type {
   AppLang,
   AspectRatioOption,
@@ -145,20 +154,61 @@ function isUnsafeHost(hostname: string): boolean {
   return false;
 }
 
+function readInkframeConfigFile(): {
+  detected: boolean;
+  overrides: DeclarativeRuntimeOverrides;
+} {
+  try {
+    const configPath = path.resolve(process.cwd(), 'inkframe.config.json');
+    if (!fs.existsSync(configPath)) {
+      return { detected: false, overrides: {} };
+    }
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+    return {
+      detected: true,
+      overrides: {
+        runtimeMode: typeof raw.runtimeMode === 'string' ? normalizeRuntimeMode(raw.runtimeMode) : undefined,
+        dbDriver: typeof raw.dbDriver === 'string' ? normalizeDbDriver(raw.dbDriver) : undefined,
+        storageDriver:
+          typeof raw.storageDriver === 'string' ? normalizeStorageDriver(raw.storageDriver) : undefined,
+        originApiBase: typeof raw.originApiBase === 'string' ? raw.originApiBase : undefined,
+        ownerAdminEmail: typeof raw.ownerAdminEmail === 'string' ? raw.ownerAdminEmail : undefined,
+      },
+    };
+  } catch {
+    return { detected: false, overrides: {} };
+  }
+}
+
 export function createApiApp() {
   const app = express();
   app.use(express.json({ limit: '35mb' }));
+  let adminRuntimeOverrides: DeclarativeRuntimeOverrides = {};
+
+  function getRuntimeConfigSnapshot() {
+    const fileCfg = readInkframeConfigFile();
+    return resolveRuntimeConfig({
+      platform: process.env.K_SERVICE ? 'cloud-run' : 'node-express',
+      envMap: process.env as Record<string, string | undefined>,
+      fileOverrides: fileCfg.overrides,
+      adminOverrides: adminRuntimeOverrides,
+      usingLocalFallback: isUsingLocalFallback(),
+      configFileDetected: fileCfg.detected,
+    });
+  }
 
   app.get('/api/health', async (_req, res) => {
     try {
       await ensureSeeded();
       const providers = await listDbProviders();
       const active = providers.find((p) => p.isActive) ?? providers[0] ?? null;
+      const runtimeConfig = getRuntimeConfigSnapshot();
       res.json({
         ok: true,
-        runtime: process.env.K_SERVICE ? 'cloud-run' : 'node-express',
+        runtime: runtimeConfig.platform,
         storageMode: isUsingLocalFallback() ? 'local-persistent' : 'postgres',
         activeDatabase: active ? { name: active.name, providerType: active.providerType } : null,
+        runtimeConfig,
       });
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'Health check error';
@@ -818,9 +868,9 @@ export function createApiApp() {
       if (!buffer && snap.payloadFallback) {
         buffer = Buffer.from(snap.payloadFallback, 'base64');
       }
-    } else if (target.provider === 's3' || target.provider === 's3_compatible') {
+    } else if (target.provider === 'r2' || target.provider === 's3' || target.provider === 's3_compatible') {
       if (!credentials?.accessKeyId || !credentials?.secretAccessKey) {
-        throw new Error('Kredensial S3 tidak ditemukan.');
+        throw new Error('Kredensial S3/R2 tidak ditemukan.');
       }
       buffer = await downloadFromS3(
         target.configPublic as S3PublicConfig,
@@ -902,7 +952,7 @@ export function createApiApp() {
         }
 
         const provider = req.body?.provider as BackupProviderType;
-        if (!['local', 's3', 's3_compatible', 'gcs', 'google_drive'].includes(provider)) {
+        if (!['local', 'r2', 's3', 's3_compatible', 'gcs', 'google_drive'].includes(provider)) {
           return res.status(400).json({ error: 'Tipe destinasi backup tidak valid.' });
         }
 
@@ -991,7 +1041,7 @@ export function createApiApp() {
         let statusMsg = 'ready';
         if (target.provider === 'local') {
           statusMsg = 'ready (local vault + DB mirror)';
-        } else if (target.provider === 's3' || target.provider === 's3_compatible') {
+        } else if (target.provider === 'r2' || target.provider === 's3' || target.provider === 's3_compatible') {
           if (!credentials?.accessKeyId || !credentials?.secretAccessKey) {
             throw new Error('Access Key ID dan Secret Access Key wajib diisi.');
           }
@@ -1258,9 +1308,9 @@ export function createApiApp() {
           if (buffer.length < 8 * 1024 * 1024) {
             payloadFallback = buffer.toString('base64');
           }
-        } else if (target.provider === 's3' || target.provider === 's3_compatible') {
+        } else if (target.provider === 'r2' || target.provider === 's3' || target.provider === 's3_compatible') {
           if (!credentials?.accessKeyId || !credentials?.secretAccessKey) {
-            throw new Error('Kredensial S3 belum dikonfigurasi.');
+            throw new Error('Kredensial S3/R2 belum dikonfigurasi.');
           }
           const cfg = target.configPublic as S3PublicConfig;
           const prefix = (cfg.prefix || 'inkframe-backups').replace(/^\/+|\/+$/g, '');
@@ -1430,9 +1480,51 @@ export function createApiApp() {
           developerRequests: devRequests,
           moderationQueue: modQueue,
           cdnStats,
+          runtimeConfig: getRuntimeConfigSnapshot(),
         });
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Gagal memuat data admin.';
+        res.status(500).json({ error: msg });
+      }
+    },
+  );
+
+  app.get(
+    '/api/admin/runtime-config',
+    requireAuth,
+    requireRole('admin'),
+    (_req: AuthRequest, res) => {
+      res.json({ runtimeConfig: getRuntimeConfigSnapshot() });
+    },
+  );
+
+  app.patch(
+    '/api/admin/runtime-config',
+    requireAuth,
+    requireRole('admin'),
+    async (req: AuthRequest, res) => {
+      try {
+        if (typeof req.body?.runtimeMode === 'string') {
+          adminRuntimeOverrides.runtimeMode = normalizeRuntimeMode(req.body.runtimeMode);
+        }
+        if (typeof req.body?.dbDriver === 'string') {
+          adminRuntimeOverrides.dbDriver = normalizeDbDriver(req.body.dbDriver);
+        }
+        if (typeof req.body?.storageDriver === 'string') {
+          adminRuntimeOverrides.storageDriver = normalizeStorageDriver(req.body.storageDriver);
+        }
+        const runtimeConfig = getRuntimeConfigSnapshot();
+        await recordAuditLog({
+          actorUid: req.dbUser!.uid,
+          actorEmail: req.dbUser!.email,
+          action: 'RUNTIME_CONFIG_UPDATED',
+          targetType: 'system_settings',
+          targetId: 'runtime_config',
+          detail: `mode=${runtimeConfig.runtimeMode}, db=${runtimeConfig.dbDriver}, storage=${runtimeConfig.storageDriver}`,
+        });
+        res.json({ runtimeConfig });
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Gagal memperbarui konfigurasi runtime.';
         res.status(500).json({ error: msg });
       }
     },
@@ -1671,9 +1763,14 @@ export function createApiApp() {
           return res.status(400).json({ error: 'Nama dan tipe provider database wajib diisi.' });
         }
         if (
-          !['cloudsql_postgres', 'external_postgres', 'firebase_firestore', 'prisma_accelerate'].includes(
-            providerType,
-          )
+          ![
+            'cloudsql_postgres',
+            'external_postgres',
+            'cloudflare_d1',
+            'sqlite_local',
+            'firebase_firestore',
+            'prisma_accelerate',
+          ].includes(providerType)
         ) {
           return res.status(400).json({ error: 'Tipe provider database tidak dikenal.' });
         }
@@ -1740,10 +1837,17 @@ export function createApiApp() {
           }
         } else if (target.providerType === 'firebase_firestore') {
           status = 'ready_client_sdk';
+        } else if (target.providerType === 'cloudflare_d1') {
+          status = 'edge_d1_binding_target';
+        } else if (target.providerType === 'sqlite_local') {
+          status = isUsingLocalFallback() ? 'healthy_active_vault' : 'ready_local_vault';
         } else if (target.providerType === 'prisma_accelerate') {
           status = process.env.PRISMA_ACCELERATE_URL ? 'healthy' : 'awaiting_env_secret';
         } else if (target.providerType === 'external_postgres') {
-          status = process.env.EXTERNAL_PG_HOST ? 'ready_env_bound' : 'awaiting_env_secret';
+          status =
+            process.env.DATABASE_URL || process.env.EXTERNAL_PG_HOST
+              ? 'ready_env_bound'
+              : 'awaiting_env_secret';
         }
 
         const latency = Math.max(1, Date.now() - start);
@@ -1911,9 +2015,9 @@ export function createApiApp() {
               remoteKey = uploaded.fileId;
               publicUrl = uploaded.publicViewUrl;
               await writeCdnCacheItem(`drive:${driveFileId}`, buffer, mimeType);
-            } else if (provider === 's3' || provider === 's3_compatible') {
+            } else if (provider === 'r2' || provider === 's3' || provider === 's3_compatible') {
               if (!credentials?.accessKeyId || !credentials?.secretAccessKey) {
-                throw new Error('Kredensial S3 belum lengkap.');
+                throw new Error('Kredensial S3/R2 belum lengkap.');
               }
               const cfg = target.configPublic as S3PublicConfig;
               const prefix = (cfg.prefix || 'inkframe-cdn').replace(/^\/+|\/+$/g, '');
