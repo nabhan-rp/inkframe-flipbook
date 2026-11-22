@@ -39,10 +39,11 @@ Platform buku komik & modul edukasi **3D interaktif** berbasis WebGL (**Three.js
 
 | Dokumen | Fokus Bahasan |
 | :--- | :--- |
+| [`docs/DEPLOY_CLOUDFLARE.md`](docs/DEPLOY_CLOUDFLARE.md) | **Arsitektur 100% Cloudflare (Workers + D1 + R2 + KV)**: ringkasan eksekutif EN, panduan `wrangler.toml`, mode `'auto'`, custom domain, & Firebase OAuth ([EN](docs/en/DEPLOY_CLOUDFLARE.md) · [ID](docs/id/DEPLOY_CLOUDFLARE.md)) |
 | [`docs/SELF_HOSTING.md`](docs/SELF_HOSTING.md) | **Panduan Self-Hosting lengkap**: prioritas 3-lapis config, Docker Compose (App + Postgres + MinIO), Linux VPS + systemd + Caddy/Nginx, 100% Cloudflare, & checklist domain Firebase |
 | [`docs/INSTALLATION.md`](docs/INSTALLATION.md) | Instalasi lokal, semua variabel `.env`, `inkframe.config.json`, Firebase Auth, & penyetelan HMR/WebSocket |
 | [`docs/DATABASE_GUIDE.md`](docs/DATABASE_GUIDE.md) | Arsitektur Hybrid Adapter: **Cloudflare D1** (`drizzle/d1-schema.sql`), **PostgreSQL** (`DATABASE_URL`/`SQL_*`), **Local SQLite/Vault**, Prisma Accelerate, & Firestore |
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Deployment **100% Cloudflare (Workers + D1 + R2)** vs Hybrid Proxy, Docker Compose, VPS, Cloud Run, Vercel, Netlify, & Heroku |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Deployment **100% Cloudflare (Workers + D1 + R2 + KV)** vs Hybrid Proxy, Docker Compose, VPS, Cloud Run, Vercel, Netlify, & Heroku |
 | [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md) | Panduan Visual Studio, Runtime Config Resolver, Driver Storage/CDN (`r2`, `s3`, `gcs`, `gdrive`, `local`), & REST API lengkap |
 
 ---
@@ -68,12 +69,13 @@ docker compose up -d --build
 docker compose --profile s3 up -d --build
 ```
 
-### 3. 100% Cloudflare Edge (Workers + D1 + R2)
+### 3. 100% Cloudflare Edge (Workers + D1 + R2 + KV)
 
 ```bash
 npx wrangler d1 create inkframe-db
 npx wrangler r2 bucket create inkframe-media
+npx wrangler kv namespace create INKFRAME_KV
 npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
-# Uncomment [[d1_databases]] & [[r2_buckets]] di wrangler.toml, lalu:
+# Uncomment [[d1_databases]], [[r2_buckets]], & [[kv_namespaces]] di wrangler.toml, lalu:
 npm run build && npx wrangler deploy
 ```

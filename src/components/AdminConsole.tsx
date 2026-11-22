@@ -59,17 +59,18 @@ const HOSTING_GUIDES: Record<
   { title: string; badge: string; runtime: string; buildCmd: string; startCmd: string; configFile: string; snippet: string }
 > = {
   cloudflare_d1: {
-    title: '100% Cloudflare (Workers + D1 + R2)',
+    title: '100% Cloudflare (Workers + D1 + R2 + KV)',
     badge: '100% CF Edge',
-    runtime: 'Cloudflare Workers + D1 SQLite + R2 Object Storage + Edge Cache API',
+    runtime: 'Cloudflare Workers + D1 SQLite + R2 Object Storage + Workers KV + Edge Cache API',
     buildCmd: 'npm run build && npx wrangler deploy',
-    startCmd: 'workers/index.ts (env.DB + env.MEDIA_BUCKET)',
+    startCmd: 'workers/index.ts (env.DB + env.MEDIA_BUCKET + env.INKFRAME_KV)',
     configFile: 'wrangler.toml + drizzle/d1-schema.sql',
-    snippet: `# 1. Buat D1 Database & R2 Bucket
+    snippet: `# 1. Buat D1 Database, R2 Bucket & KV Namespace
 npx wrangler d1 create inkframe-db
 npx wrangler r2 bucket create inkframe-media
+npx wrangler kv namespace create INKFRAME_KV
 
-# 2. Terapkan Skema Tabel ke D1 & isi database_id di wrangler.toml
+# 2. Terapkan Skema Tabel ke D1 & isi database_id (D1) + id (KV) di wrangler.toml
 npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
 
 # 3. Setel secret & deploy 100% di Cloudflare
@@ -460,8 +461,12 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
     const res = await authFetch('/api/admin/cdn/purge', { method: 'POST' });
     const data = await res.json();
     if (res.ok) {
+      const kvMsg =
+        typeof data.result?.clearedKvItems === 'number'
+          ? `, ${data.result.clearedKvItems} entri KV`
+          : '';
       setNotice(
-        `CDN Edge Cache dibersihkan (${data.result.clearedMemItems} objek memori, ${data.result.clearedDiskFiles} berkas disk).`,
+        `CDN Edge Cache dibersihkan (${data.result.clearedMemItems} objek memori${kvMsg}, ${data.result.clearedDiskFiles} berkas disk).`,
       );
       await fetchOverview();
     }
@@ -625,6 +630,8 @@ export function AdminConsole({ lang, comics, onRefreshComics }: AdminConsoleProp
                 <span>D1 Binding: {runtimeConfig.d1Bound ? 'TERDETEKSI' : 'Tidak'}</span>
                 <span>·</span>
                 <span>R2 Binding: {runtimeConfig.r2Bound ? 'TERDETEKSI' : 'Tidak'}</span>
+                <span>·</span>
+                <span>KV Binding: {runtimeConfig.kvBound ? 'TERDETEKSI' : 'Tidak'}</span>
                 <span>·</span>
                 <span>Postgres Env: {runtimeConfig.postgresConfigured ? 'TERKONFIGURASI' : 'Tidak'}</span>
                 <span>·</span>

@@ -12,8 +12,10 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    // 1. Cloudflare Edge Cache for Google Drive CDN Proxy & R2 Media Proxy
+    // 1. Cloudflare Edge Cache + KV Metadata for Google Drive CDN Proxy
     if (url.pathname.startsWith('/api/cdn/drive/') && request.method === 'GET') {
+      const fileId = decodeURIComponent(url.pathname.replace('/api/cdn/drive/', ''));
+      const kvDriveKey = `cdn:drive:${fileId}`;
       const cache = (caches as unknown as { default?: Cache }).default;
       const cacheKey = new Request(url.toString(), { method: 'GET' });
       if (cache) {
@@ -21,11 +23,25 @@ export default {
         if (hit) {
           const cloned = new Response(hit.body, hit);
           cloned.headers.set('X-InkFrame-Edge-Worker', 'HIT-CF');
+          cloned.headers.set('X-InkFrame-KV', env.INKFRAME_KV ? 'BOUND' : 'NONE');
           return cloned;
         }
       }
 
-      const fileId = decodeURIComponent(url.pathname.replace('/api/cdn/drive/', ''));
+      if (env.INKFRAME_KV) {
+        try {
+          const kvMetaRaw = await env.INKFRAME_KV.get(kvDriveKey);
+          if (kvMetaRaw) {
+            const kvMeta = JSON.parse(kvMetaRaw) as { contentType?: string; cachedAt?: string };
+            if (kvMeta.cachedAt) {
+              // Fast metadata hint confirmed; still fetch stream if Cache API missed POP
+            }
+          }
+        } catch {
+          // Ignore malformed KV metadata and proceed to upstream fetch
+        }
+      }
+
       const driveUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
       const upstreamRes = await fetch(driveUrl, { redirect: 'follow' });
 
@@ -41,6 +57,7 @@ export default {
       headers.set('CDN-Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
       headers.set('Access-Control-Allow-Origin', '*');
       headers.set('X-InkFrame-Edge-Worker', 'MISS-CF');
+      headers.set('X-InkFrame-KV', env.INKFRAME_KV ? 'BOUND' : 'NONE');
 
       const cachedResponse = new Response(upstreamRes.body, {
         status: 200,
@@ -49,6 +66,21 @@ export default {
 
       if (cache && ctx) {
         ctx.waitUntil(cache.put(cacheKey, cachedResponse.clone()));
+      }
+      if (env.INKFRAME_KV && ctx) {
+        ctx.waitUntil(
+          env.INKFRAME_KV
+            .put(
+              kvDriveKey,
+              JSON.stringify({
+                fileId,
+                contentType: upstreamRes.headers.get('content-type') || 'application/octet-stream',
+                cachedAt: new Date().toISOString(),
+              }),
+              { expirationTtl: 3600 },
+            )
+            .catch(() => undefined),
+        );
       }
       return cachedResponse;
     }

@@ -27,6 +27,7 @@ export interface RuntimeConfigSnapshot {
   originApiBaseMasked: string;
   d1Bound: boolean;
   r2Bound: boolean;
+  kvBound?: boolean;
   postgresConfigured: boolean;
   s3Configured: boolean;
   configFileDetected: boolean;

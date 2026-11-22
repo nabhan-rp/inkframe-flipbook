@@ -4,19 +4,22 @@ Basis kode **InkFrame Flipbook** mendukung arsitektur fleksibel lintas infrastru
 
 ---
 
-## 1. 100% Cloudflare (Workers + D1 + R2 — Tanpa Server Eksternal)
+## 1. 100% Cloudflare (Workers + D1 + R2 + KV — Tanpa Server Eksternal)
 
-Cocok bagi yang ingin seluruh frontend, API, database, object storage, dan Edge CDN berjalan **100% di infrastruktur Cloudflare** dalam satu deployment `wrangler`.
+> **Panduan Arsitektur Khusus Cloudflare:** [`docs/DEPLOY_CLOUDFLARE.md`](DEPLOY_CLOUDFLARE.md) ([English](en/DEPLOY_CLOUDFLARE.md) · [Indonesia](id/DEPLOY_CLOUDFLARE.md))
+
+Cocok bagi yang ingin seluruh frontend, API, database, object storage, edge caching, dan sesi baca berjalan **100% di infrastruktur Cloudflare** dalam satu deployment `wrangler`.
 
 ```bash
-# 1. Buat database D1 & bucket R2
+# 1. Buat database D1, bucket R2 & namespace KV
 npx wrangler d1 create inkframe-db
 npx wrangler r2 bucket create inkframe-media
+npx wrangler kv namespace create INKFRAME_KV
 
 # 2. Jalankan migrasi tabel D1
 npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
 
-# 3. Edit wrangler.toml: uncomment [[d1_databases]] & [[r2_buckets]] serta isi database_id
+# 3. Edit wrangler.toml: uncomment [[d1_databases]], [[r2_buckets]], & [[kv_namespaces]] serta isi ID
 # 4. Pasang secret API key (opsional jika AI diaktifkan) & deploy
 npx wrangler secret put GEMINI_API_KEY
 npm run build && npx wrangler deploy
@@ -26,6 +29,7 @@ npm run build && npx wrangler deploy
 - **API Penuh**: `/api/comics` (CRUD + `.ifbk`), `/api/blog`, `/api/reader/*`, `/api/leaderboard`, `/api/admin/*` (termasuk `GET/PATCH /api/admin/runtime-config`, moderasi, & Multi-DB), `/api/backups/*`, `/api/cdn/*`.
 - **Database D1 (`env.DB`)**: Seluruh 18 tabel diinisialisasi & diisi seed awal otomatis bila kosong.
 - **Storage R2 (`env.MEDIA_BUCKET`)**: Unggahan gambar/audio Studio & snapshot backup `.ifbk` tersimpan permanen di bucket R2 dan dilayani melalui `/api/cdn/media/:assetKey` dengan header cache Cloudflare.
+- **Workers KV (`env.INKFRAME_KV`)**: Meng-cache Firebase JWKS, kapabilitas sistem, runtime overrides, katalog/blog publik, metadata CDN, serta menyimpan progres sesi baca (`play_sessions`) di edge.
 - **Auth Verifier**: Verifikasi **Firebase ID Token (RS256 via WebCrypto & Google JWKS)** berjalan native di V8 Isolate tanpa `firebase-admin`.
 
 ---

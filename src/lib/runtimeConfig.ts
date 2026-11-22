@@ -49,6 +49,7 @@ export function resolveRuntimeConfig(params: {
   adminOverrides?: DeclarativeRuntimeOverrides | null;
   d1Bound?: boolean;
   r2Bound?: boolean;
+  kvBound?: boolean;
   usingLocalFallback?: boolean;
   configFileDetected?: boolean;
 }): RuntimeConfigSnapshot {
@@ -84,6 +85,7 @@ export function resolveRuntimeConfig(params: {
   );
   const d1Bound = Boolean(params.d1Bound);
   const r2Bound = Boolean(params.r2Bound);
+  const kvBound = Boolean(params.kvBound);
 
   let activeRuntimeMode: RuntimeConfigSnapshot['activeRuntimeMode'] = 'full-server';
   if (params.platform === 'cloudflare-workers' || params.platform === 'netlify-functions') {
@@ -152,6 +154,7 @@ export function resolveRuntimeConfig(params: {
     originApiBaseMasked: maskOriginUrl(originApiBase),
     d1Bound,
     r2Bound,
+    kvBound,
     postgresConfigured,
     s3Configured,
     configFileDetected: Boolean(params.configFileDetected),

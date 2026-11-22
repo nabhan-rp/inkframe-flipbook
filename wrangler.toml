@@ -10,18 +10,21 @@ run_worker_first = ["/api/*"]
 not_found_handling = "single-page-application"
 
 [vars]
+# Mode 'auto' otomatis mendeteksi binding D1, R2, dan KV tanpa ubah kode.
+# Jika ORIGIN_API_BASE dipasang sebagai secret, request /api/* diteruskan ke Origin.
 RUNTIME_MODE = "auto"
 DB_DRIVER = "auto"
 STORAGE_DRIVER = "auto"
 OWNER_ADMIN_EMAIL = "rohmanrudiyanto.1974@gmail.com"
 
 # ==============================================================================
-# OPSIONAL — Aktifkan Mode 100% Cloudflare (Workers + D1 + R2)
+# OPSIONAL — Aktifkan Mode 100% Cloudflare (Workers + D1 + R2 + KV)
 # ==============================================================================
-# 1. Buat D1 database: npx wrangler d1 create inkframe-db
-# 2. Buat R2 bucket  : npx wrangler r2 bucket create inkframe-media
-# 3. Jalankan skema  : npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
-# 4. Uncomment blok di bawah dan isi database_id dari langkah 1, lalu:
+# 1. Buat D1 database : npx wrangler d1 create inkframe-db
+# 2. Buat R2 bucket   : npx wrangler r2 bucket create inkframe-media
+# 3. Buat KV namespace: npx wrangler kv namespace create INKFRAME_KV
+# 4. Jalankan skema   : npx wrangler d1 execute inkframe-db --remote --file=drizzle/d1-schema.sql
+# 5. Uncomment blok di bawah, isi database_id (D1) & id (KV), lalu:
 #    npm run build && npx wrangler deploy
 #
 # [[d1_databases]]
@@ -32,3 +35,17 @@ OWNER_ADMIN_EMAIL = "rohmanrudiyanto.1974@gmail.com"
 # [[r2_buckets]]
 # binding = "MEDIA_BUCKET"
 # bucket_name = "inkframe-media"
+#
+# [[kv_namespaces]]
+# binding = "INKFRAME_KV"
+# id = "<GANTI_DENGAN_KV_NAMESPACE_ID>"
+#
+# ==============================================================================
+# OPSIONAL — Custom Domain Routing (Cloudflare DNS Zone)
+# ==============================================================================
+# Disarankan memakai Cloudflare Dashboard -> Workers & Pages -> Settings -> Domains & Routes,
+# ATAU uncomment blok routes di bawah untuk mengaitkan subdomain produksi Anda:
+#
+# [[routes]]
+# pattern = "flipbook.domainanda.com"
+# custom_domain = true

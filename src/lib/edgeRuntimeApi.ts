@@ -59,6 +59,17 @@ import type {
   UserStoryForkData,
 } from '../types/comic';
 
+export interface KVNamespaceLike {
+  get: (key: string, options?: { type?: 'text' | 'json' | 'arrayBuffer' | 'stream' }) => Promise<string | null>;
+  put: (key: string, value: string, options?: { expirationTtl?: number; metadata?: Record<string, unknown> }) => Promise<void>;
+  delete: (key: string) => Promise<void>;
+  list?: (options?: { prefix?: string; limit?: number; cursor?: string }) => Promise<{
+    keys: Array<{ name: string }>;
+    list_complete: boolean;
+    cursor?: string;
+  }>;
+}
+
 export interface EdgeRuntimeEnv {
   GEMINI_API_KEY?: string;
   PRISMA_ACCELERATE_URL?: string;
@@ -69,6 +80,7 @@ export interface EdgeRuntimeEnv {
   STORAGE_DRIVER?: string;
   DB?: D1DatabaseLike;
   MEDIA_BUCKET?: R2BucketLike;
+  INKFRAME_KV?: KVNamespaceLike;
 }
 
 const DEFAULT_OWNER_EMAIL = 'rohmanrudiyanto.1974@gmail.com';
@@ -115,9 +127,74 @@ async function sha256HexEdge(bytes: Uint8Array): Promise<string> {
     .join('');
 }
 
-async function getFirebaseJwks(forceRefresh = false): Promise<JwkEntry[]> {
+async function kvGetJson<T>(kv: KVNamespaceLike | undefined, key: string): Promise<T | null> {
+  if (!kv) return null;
+  try {
+    const raw = await kv.get(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function kvPutJson(
+  kv: KVNamespaceLike | undefined,
+  key: string,
+  value: unknown,
+  expirationTtl?: number,
+): Promise<void> {
+  if (!kv) return;
+  try {
+    await kv.put(key, JSON.stringify(value), expirationTtl ? { expirationTtl } : undefined);
+  } catch {
+    // Graceful no-op if KV write quota or local preview limit is hit
+  }
+}
+
+async function kvDeleteKeys(kv: KVNamespaceLike | undefined, keys: string[]): Promise<number> {
+  if (!kv || keys.length === 0) return 0;
+  let cleared = 0;
+  await Promise.all(
+    keys.map(async (key) => {
+      try {
+        await kv.delete(key);
+        cleared += 1;
+      } catch {
+        // Ignore single-key delete errors
+      }
+    }),
+  );
+  return cleared;
+}
+
+async function kvDeleteByPrefix(kv: KVNamespaceLike | undefined, prefix: string): Promise<number> {
+  if (!kv || !kv.list) return 0;
+  let cleared = 0;
+  try {
+    const listed = await kv.list({ prefix, limit: 100 });
+    if (listed.keys.length > 0) {
+      cleared += await kvDeleteKeys(
+        kv,
+        listed.keys.map((k) => k.name),
+      );
+    }
+  } catch {
+    // Ignore list failures in constrained mock bindings
+  }
+  return cleared;
+}
+
+async function getFirebaseJwks(forceRefresh = false, kv?: KVNamespaceLike): Promise<JwkEntry[]> {
   if (!forceRefresh && cachedJwks && Date.now() - cachedJwks.fetchedAt < 3600_000) {
     return cachedJwks.keys;
+  }
+  if (!forceRefresh && kv) {
+    const kvCached = await kvGetJson<{ keys?: JwkEntry[]; fetchedAt?: number }>(kv, 'auth:firebase:jwks');
+    if (kvCached && Array.isArray(kvCached.keys) && kvCached.keys.length > 0) {
+      cachedJwks = { keys: kvCached.keys, fetchedAt: kvCached.fetchedAt || Date.now() };
+      return kvCached.keys;
+    }
   }
   const res = await fetch(FIREBASE_JWKS_URL);
   if (!res.ok) {
@@ -125,12 +202,15 @@ async function getFirebaseJwks(forceRefresh = false): Promise<JwkEntry[]> {
   }
   const data = (await res.json()) as { keys?: JwkEntry[] };
   const keys = Array.isArray(data.keys) ? data.keys : [];
-  cachedJwks = { keys, fetchedAt: Date.now() };
+  const fetchedAt = Date.now();
+  cachedJwks = { keys, fetchedAt };
+  await kvPutJson(kv, 'auth:firebase:jwks', { keys, fetchedAt }, 3600);
   return keys;
 }
 
 export async function verifyFirebaseIdTokenEdge(
   token: string,
+  kv?: KVNamespaceLike,
 ): Promise<{ uid: string; email: string; displayName: string }> {
   const parts = token.split('.');
   if (parts.length !== 3) {
@@ -166,10 +246,10 @@ export async function verifyFirebaseIdTokenEdge(
     throw new Error('Subjek pengguna tidak ditemukan dalam token.');
   }
 
-  let keys = await getFirebaseJwks(false);
+  let keys = await getFirebaseJwks(false, kv);
   let jwk = keys.find((k) => k.kid === header.kid);
   if (!jwk) {
-    keys = await getFirebaseJwks(true);
+    keys = await getFirebaseJwks(true, kv);
     jwk = keys.find((k) => k.kid === header.kid);
   }
   if (!jwk) {
@@ -465,7 +545,14 @@ export async function handleEdgeApiRequest(
   }
   const store = getEdgeStore();
 
-  const runtimeOverrides = d1 ? await d1GetRuntimeOverrides(d1) : store.runtimeOverrides;
+  const kv = env.INKFRAME_KV;
+  let runtimeOverrides = await kvGetJson<Record<string, string>>(kv, 'cfg:runtime_overrides');
+  if (!runtimeOverrides) {
+    runtimeOverrides = d1 ? await d1GetRuntimeOverrides(d1) : store.runtimeOverrides;
+    if (kv) {
+      await kvPutJson(kv, 'cfg:runtime_overrides', runtimeOverrides, 300);
+    }
+  }
   const runtimeSnapshot = resolveRuntimeConfig({
     platform: runtimeName,
     envMap: {
@@ -482,6 +569,7 @@ export async function handleEdgeApiRequest(
     },
     d1Bound: Boolean(env.DB),
     r2Bound: Boolean(env.MEDIA_BUCKET),
+    kvBound: Boolean(kv),
     usingLocalFallback: !d1,
   });
 
@@ -492,32 +580,47 @@ export async function handleEdgeApiRequest(
       edgeDbMode: d1 ? 'cloudflare-d1' : env.PRISMA_ACCELERATE_URL ? 'prisma-accelerate' : 'edge-seed-store',
       storageDriver: runtimeSnapshot.activeStorageDriver,
       cdnEdgeCache: true,
+      kvEdgeCache: Boolean(kv),
+      kvBound: Boolean(kv),
       runtimeConfig: runtimeSnapshot,
     });
   }
 
   if (path === '/api/system/capabilities' && request.method === 'GET') {
+    const kvCaps = await kvGetJson<SystemCapabilities>(kv, 'cfg:capabilities');
+    if (kvCaps) {
+      return jsonResponse({ capabilities: kvCaps });
+    }
     const caps = d1 ? await d1GetCapabilities(d1) : store.capabilities;
+    await kvPutJson(kv, 'cfg:capabilities', caps, 300);
     return jsonResponse({ capabilities: caps });
   }
 
-  // Public CDN Media Fetch (Cloudflare R2 -> D1/Edge fallback)
+  // Public CDN Media Fetch (Cloudflare KV Metadata + R2 -> Edge Memory)
   if (path.startsWith('/api/cdn/media/') && request.method === 'GET') {
     const assetKey = decodeURIComponent(path.replace('/api/cdn/media/', '')).trim();
     if (!assetKey) return jsonResponse({ error: 'Asset key kosong.' }, 400);
 
+    const cdnMeta = await kvGetJson<{ remoteKey?: string; mimeType?: string }>(kv, `cdn:meta:${assetKey}`);
+
     if (env.MEDIA_BUCKET) {
-      const obj = await env.MEDIA_BUCKET.get(`cdn_media/${assetKey}`);
+      const r2Key = cdnMeta?.remoteKey || `cdn_media/${assetKey}`;
+      const obj = await env.MEDIA_BUCKET.get(r2Key);
       if (obj && (obj.body || obj.arrayBuffer)) {
         const payload = obj.body ?? (await obj.arrayBuffer());
+        const contentType = obj.httpMetadata?.contentType || cdnMeta?.mimeType || 'application/octet-stream';
+        if (!cdnMeta && kv) {
+          await kvPutJson(kv, `cdn:meta:${assetKey}`, { remoteKey: r2Key, mimeType: contentType }, 1800);
+        }
         return new Response(payload, {
           status: 200,
           headers: {
-            'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream',
+            'Content-Type': contentType,
             'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800',
             'CDN-Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
             'Access-Control-Allow-Origin': '*',
             'X-InkFrame-Storage': 'cloudflare-r2',
+            'X-InkFrame-KV-Meta': cdnMeta ? 'HIT' : kv ? 'MISS-WARMED' : 'NONE',
           },
         });
       }
@@ -547,7 +650,7 @@ export async function handleEdgeApiRequest(
     const token = authHeader.slice('Bearer '.length).trim();
     if (token) {
       try {
-        const verified = await verifyFirebaseIdTokenEdge(token);
+        const verified = await verifyFirebaseIdTokenEdge(token, kv);
         user = d1
           ? await d1UpsertUser(d1, verified, env.OWNER_ADMIN_EMAIL)
           : getOrCreateEdgeUser(store, verified, env);
@@ -589,13 +692,23 @@ export async function handleEdgeApiRequest(
 
   // --- COMICS CATALOG & STUDIO CRUD ---
   if (path === '/api/comics' && request.method === 'GET') {
+    const isPrivileged = user?.role === 'admin' || user?.role === 'developer';
+    if (!isPrivileged && kv) {
+      const cachedCatalog = await kvGetJson<{ comics?: ComicBookData[] }>(kv, 'cache:comics:public');
+      if (cachedCatalog && Array.isArray(cachedCatalog.comics)) {
+        return jsonResponse({ comics: cachedCatalog.comics });
+      }
+    }
     if (d1) {
       const items = await d1ListComics(
         d1,
-        user?.role === 'admin' || user?.role === 'developer',
+        isPrivileged,
         user?.uid,
         user?.role,
       );
+      if (!isPrivileged) {
+        await kvPutJson(kv, 'cache:comics:public', { comics: items }, 120);
+      }
       return jsonResponse({ comics: items });
     }
     const items = store.comics
@@ -617,6 +730,9 @@ export async function handleEdgeApiRequest(
           ratingCount: cRatings.length,
         };
       });
+    if (!isPrivileged) {
+      await kvPutJson(kv, 'cache:comics:public', { comics: items }, 120);
+    }
     return jsonResponse({ comics: items });
   }
 
@@ -665,6 +781,7 @@ export async function handleEdgeApiRequest(
         targetId: String(created.id),
         detail: `${created.title} (${created.status})`,
       });
+      await kvDeleteKeys(kv, ['cache:comics:public']);
       return jsonResponse({ comic: created }, 201);
     }
 
@@ -694,6 +811,7 @@ export async function handleEdgeApiRequest(
       updatedAt: now,
     };
     store.comics.unshift(created);
+    await kvDeleteKeys(kv, ['cache:comics:public']);
     return jsonResponse({ comic: created }, 201);
   }
 
@@ -758,6 +876,7 @@ export async function handleEdgeApiRequest(
       }
       importedCount += 1;
     }
+    await kvDeleteKeys(kv, ['cache:comics:public']);
     return jsonResponse({ importedCount }, 201);
   }
 
@@ -786,6 +905,7 @@ export async function handleEdgeApiRequest(
           return jsonResponse({ error: 'Anda hanya dapat menyunting buku milik Anda sendiri.' }, 403);
         }
         const updated = await d1UpdateComic(d1, comicId, body);
+        await kvDeleteKeys(kv, ['cache:comics:public']);
         return jsonResponse({ comic: updated });
       }
       const idx = store.comics.findIndex((c) => c.id === comicId);
@@ -794,6 +914,7 @@ export async function handleEdgeApiRequest(
         return jsonResponse({ error: 'Anda hanya dapat menyunting buku milik Anda sendiri.' }, 403);
       }
       store.comics[idx] = { ...store.comics[idx], ...body, id: comicId, updatedAt: new Date().toISOString() };
+      await kvDeleteKeys(kv, ['cache:comics:public']);
       return jsonResponse({ comic: store.comics[idx] });
     }
     if (request.method === 'DELETE' && /^\d+$/.test(slugOrId)) {
@@ -803,9 +924,11 @@ export async function handleEdgeApiRequest(
       const comicId = Number(slugOrId);
       if (d1) {
         await d1.prepare('DELETE FROM comics WHERE id = ?').bind(comicId).run();
+        await kvDeleteKeys(kv, ['cache:comics:public']);
         return jsonResponse({ deleted: true });
       }
       store.comics = store.comics.filter((c) => c.id !== comicId);
+      await kvDeleteKeys(kv, ['cache:comics:public']);
       return jsonResponse({ deleted: true });
     }
   }
@@ -1072,11 +1195,17 @@ export async function handleEdgeApiRequest(
 
   // --- BLOG & NEWS ---
   if (path === '/api/blog' && request.method === 'GET') {
+    const isAdmin = user?.role === 'admin';
+    if (!isAdmin && kv) {
+      const cachedBlog = await kvGetJson<{ posts?: BlogPostEntry[] }>(kv, 'cache:blog:public');
+      if (cachedBlog && Array.isArray(cachedBlog.posts)) {
+        return jsonResponse({ posts: cachedBlog.posts });
+      }
+    }
     if (d1) {
-      const query =
-        user?.role === 'admin'
-          ? 'SELECT * FROM blog_posts ORDER BY id DESC'
-          : `SELECT * FROM blog_posts WHERE status = 'published' ORDER BY id DESC`;
+      const query = isAdmin
+        ? 'SELECT * FROM blog_posts ORDER BY id DESC'
+        : `SELECT * FROM blog_posts WHERE status = 'published' ORDER BY id DESC`;
       const { results } = await d1.prepare(query).all<Record<string, unknown>>();
       const posts: BlogPostEntry[] = results.map((p) => ({
         id: Number(p.id),
@@ -1094,14 +1223,18 @@ export async function handleEdgeApiRequest(
         createdAt: String(p.created_at || ''),
         updatedAt: String(p.updated_at || ''),
       }));
+      if (!isAdmin) {
+        await kvPutJson(kv, 'cache:blog:public', { posts }, 120);
+      }
       return jsonResponse({ posts });
     }
-    return jsonResponse({
-      posts:
-        user?.role === 'admin'
-          ? store.blogPosts
-          : store.blogPosts.filter((p) => p.status === 'published'),
-    });
+    const posts = isAdmin
+      ? store.blogPosts
+      : store.blogPosts.filter((p) => p.status === 'published');
+    if (!isAdmin) {
+      await kvPutJson(kv, 'cache:blog:public', { posts }, 120);
+    }
+    return jsonResponse({ posts });
   }
 
   if (path === '/api/blog' && request.method === 'POST') {
@@ -1151,6 +1284,7 @@ export async function handleEdgeApiRequest(
           status,
         )
         .run();
+      await kvDeleteKeys(kv, ['cache:blog:public']);
       return jsonResponse(
         {
           post: {
@@ -1191,6 +1325,7 @@ export async function handleEdgeApiRequest(
       updatedAt: new Date().toISOString(),
     };
     store.blogPosts.unshift(post);
+    await kvDeleteKeys(kv, ['cache:blog:public']);
     return jsonResponse({ post }, 201);
   }
 
@@ -1514,47 +1649,38 @@ export async function handleEdgeApiRequest(
   if (sessionMatch) {
     if (!user) return jsonResponse({ error: 'Autentikasi diperlukan.' }, 401);
     const comicId = Number(sessionMatch[1]);
-    if (d1) {
-      if (request.method === 'GET') {
+    const kvSessionKey = `session:${user.uid}:${comicId}`;
+    const sessionKey = `${user.uid}:${comicId}`;
+
+    if (request.method === 'GET') {
+      const kvSession = await kvGetJson<{
+        currentPageNumber: number;
+        variables: Record<string, number>;
+        history: number[];
+      }>(kv, kvSessionKey);
+      if (kvSession) {
+        return jsonResponse({ session: kvSession });
+      }
+      if (d1) {
         const row = await d1
           .prepare('SELECT * FROM play_sessions WHERE comic_id = ? AND user_uid = ?')
           .bind(comicId, user.uid)
           .first<Record<string, unknown>>();
-        return jsonResponse({
-          session: row
-            ? {
-                currentPageNumber: Number(row.current_page_number || 1),
-                variables: parseJsonSafe(row.variables_json, {}),
-                history: parseJsonSafe(row.history_json, [1]),
-              }
-            : null,
-        });
-      }
-      if (request.method === 'POST') {
-        const body = (await request.json().catch(() => ({}))) as {
-          currentPageNumber?: number;
-          variables?: Record<string, number>;
-          history?: number[];
-        };
-        const session = {
-          currentPageNumber: Number(body.currentPageNumber || 1),
-          variables: body.variables || {},
-          history: Array.isArray(body.history) ? body.history : [1],
-        };
-        await d1
-          .prepare(
-            `INSERT INTO play_sessions (comic_id, user_uid, current_page_number, variables_json, history_json, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
-             ON CONFLICT(comic_id, user_uid) DO UPDATE SET current_page_number = excluded.current_page_number, variables_json = excluded.variables_json, history_json = excluded.history_json, updated_at = datetime('now')`,
-          )
-          .bind(comicId, user.uid, session.currentPageNumber, JSON.stringify(session.variables), JSON.stringify(session.history))
-          .run();
+        const session = row
+          ? {
+              currentPageNumber: Number(row.current_page_number || 1),
+              variables: parseJsonSafe(row.variables_json, {}),
+              history: parseJsonSafe(row.history_json, [1]),
+            }
+          : null;
+        if (session) {
+          await kvPutJson(kv, kvSessionKey, session, 2592000);
+        }
         return jsonResponse({ session });
       }
-    }
-    const sessionKey = `${user.uid}:${comicId}`;
-    if (request.method === 'GET') {
       return jsonResponse({ session: store.sessions.get(sessionKey) || null });
     }
+
     if (request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as {
         currentPageNumber?: number;
@@ -1566,7 +1692,18 @@ export async function handleEdgeApiRequest(
         variables: body.variables || {},
         history: Array.isArray(body.history) ? body.history : [1],
       };
-      store.sessions.set(sessionKey, session);
+      await kvPutJson(kv, kvSessionKey, session, 2592000);
+      if (d1) {
+        await d1
+          .prepare(
+            `INSERT INTO play_sessions (comic_id, user_uid, current_page_number, variables_json, history_json, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+             ON CONFLICT(comic_id, user_uid) DO UPDATE SET current_page_number = excluded.current_page_number, variables_json = excluded.variables_json, history_json = excluded.history_json, updated_at = datetime('now')`,
+          )
+          .bind(comicId, user.uid, session.currentPageNumber, JSON.stringify(session.variables), JSON.stringify(session.history))
+          .run();
+      } else {
+        store.sessions.set(sessionKey, session);
+      }
       return jsonResponse({ session });
     }
   }
@@ -1620,6 +1757,7 @@ export async function handleEdgeApiRequest(
     } else {
       store.mediaBytes.set(assetKey, { bytes, mimeType });
     }
+    await kvPutJson(kv, `cdn:meta:${assetKey}`, { remoteKey, mimeType, provider }, 1800);
 
     if (d1) {
       const res = await d1
@@ -2007,8 +2145,11 @@ export async function handleEdgeApiRequest(
 
       if (d1) {
         await d1SetRuntimeOverrides(d1, nextPatch);
+        const latestOverrides = await d1GetRuntimeOverrides(d1);
+        await kvPutJson(kv, 'cfg:runtime_overrides', latestOverrides, 300);
       } else {
         store.runtimeOverrides = { ...store.runtimeOverrides, ...nextPatch };
+        await kvPutJson(kv, 'cfg:runtime_overrides', store.runtimeOverrides, 300);
       }
       const updated = resolveRuntimeConfig({
         platform: runtimeName,
@@ -2026,6 +2167,7 @@ export async function handleEdgeApiRequest(
         },
         d1Bound: Boolean(env.DB),
         r2Bound: Boolean(env.MEDIA_BUCKET),
+        kvBound: Boolean(kv),
         usingLocalFallback: !d1,
       });
       return jsonResponse({ runtimeConfig: updated });
@@ -2051,6 +2193,7 @@ export async function handleEdgeApiRequest(
       };
       return store.capabilities;
     })();
+    await kvPutJson(kv, 'cfg:capabilities', updated, 300);
     return jsonResponse({ capabilities: updated });
   }
 
@@ -2092,11 +2235,13 @@ export async function handleEdgeApiRequest(
     if (d1) {
       await d1.prepare(`UPDATE comics SET status = ?, updated_at = datetime('now') WHERE id = ?`).bind(body.status, comicId).run();
       const updated = await d1GetComicDetail(d1, String(comicId));
+      await kvDeleteKeys(kv, ['cache:comics:public']);
       return jsonResponse({ comic: updated });
     }
     const comic = store.comics.find((c) => c.id === comicId);
     if (!comic) return jsonResponse({ error: 'Komik tidak ditemukan.' }, 404);
     comic.status = body.status;
+    await kvDeleteKeys(kv, ['cache:comics:public']);
     return jsonResponse({ comic });
   }
 
@@ -2135,11 +2280,13 @@ export async function handleEdgeApiRequest(
     const body = (await request.json().catch(() => ({}))) as { status?: BlogPostEntry['status'] };
     if (d1) {
       await d1.prepare(`UPDATE blog_posts SET status = ? WHERE id = ?`).bind(body.status || 'published', postId).run();
+      await kvDeleteKeys(kv, ['cache:blog:public']);
       return jsonResponse({ post: { id: postId, status: body.status || 'published' } });
     }
     const post = store.blogPosts.find((p) => p.id === postId);
     if (!post) return jsonResponse({ error: 'Artikel tidak ditemukan.' }, 404);
     post.status = body.status || 'published';
+    await kvDeleteKeys(kv, ['cache:blog:public']);
     return jsonResponse({ post });
   }
 
@@ -2169,7 +2316,21 @@ export async function handleEdgeApiRequest(
     if (!user || user.role !== 'admin') return jsonResponse({ error: 'Akses ditolak.' }, 403);
     const clearedMemItems = store.mediaBytes.size;
     store.mediaBytes.clear();
-    return jsonResponse({ result: { clearedMemItems, clearedDiskFiles: 0 } });
+    const staticKvCleared = await kvDeleteKeys(kv, [
+      'cfg:capabilities',
+      'cfg:runtime_overrides',
+      'cache:comics:public',
+      'cache:blog:public',
+    ]);
+    const prefixKvCleared =
+      (await kvDeleteByPrefix(kv, 'cdn:meta:')) + (await kvDeleteByPrefix(kv, 'cdn:drive:'));
+    return jsonResponse({
+      result: {
+        clearedMemItems,
+        clearedKvItems: staticKvCleared + prefixKvCleared,
+        clearedDiskFiles: 0,
+      },
+    });
   }
 
   if (path === '/api/admin/databases' && request.method === 'POST') {
