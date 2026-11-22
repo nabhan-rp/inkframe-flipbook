@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, User } from 'firebase/auth';
 import { auth, googleAuthProvider } from './firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 import type { AppLang, DbUserProfile, SystemCapabilities } from '../types/comic';
 
 interface AuthContextValue {
@@ -173,17 +174,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'unknown-host';
         setAuthError(
           lang === 'en'
-            ? 'This domain is not yet authorized in Firebase Authentication settings.'
-            : 'Domain ini belum didaftarkan di Authorized Domains Firebase Authentication.',
+            ? `Domain "${host}" is not authorized in Firebase Authentication (active project: ${firebaseConfig.projectId}).`
+            : `Domain "${host}" belum didaftarkan di Authorized Domains Firebase Authentication (proyek aktif: ${firebaseConfig.projectId}).`,
+        );
+        return;
+      }
+      if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          lang === 'en'
+            ? `Google Sign-In is not enabled in Firebase Authentication for project ${firebaseConfig.projectId}.`
+            : `Metode login Google belum diaktifkan di Firebase Authentication untuk proyek ${firebaseConfig.projectId}.`,
         );
         return;
       }
       setAuthError(
         lang === 'en'
-          ? 'Unable to complete Google sign-in. Please try again.'
-          : 'Gagal menyelesaikan proses masuk dengan Google. Silakan coba lagi.',
+          ? `Unable to complete Google sign-in (${code || 'error'}). Please try again.`
+          : `Gagal menyelesaikan proses masuk dengan Google (${code || 'error'}). Silakan coba lagi.`,
       );
     } finally {
       loginInFlightRef.current = false;

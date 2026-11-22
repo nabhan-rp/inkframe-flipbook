@@ -593,6 +593,19 @@ function InkFrameApp() {
           )}
         </div>
 
+        {authError && (
+          <div className="fixed top-16 right-4 z-30 max-w-md bg-[#202228]/95 border border-[#D9482B]/60 text-[#FAF8F4] rounded-xl px-4 py-3 flex items-start justify-between gap-3 text-xs shadow-2xl">
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={clearAuthError}
+              className="px-1.5 py-0.5 font-semibold text-[#D1CEC7] hover:text-white shrink-0"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
         <div className="relative z-10 h-full max-w-2xl px-6 sm:px-8 md:px-14 flex flex-col justify-center items-start gap-5">
           {/* Bespoke SVG Title Lockup */}
           <svg

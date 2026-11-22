@@ -1,11 +1,12 @@
 {
-  "projectId": "gen-lang-client-0059525948",
-  "appId": "1:628102040751:web:60040ffd1da49bb360585a",
-  "apiKey": "AIzaSyBAWrZzpBUl9uPg98mtpy4teaR7h0uJIkQ",
-  "authDomain": "gen-lang-client-0059525948.firebaseapp.com",
-  "storageBucket": "gen-lang-client-0059525948.firebasestorage.app",
-  "messagingSenderId": "628102040751",
+  "projectId": "bustling-wharf-sbpf3",
+  "appId": "1:403232623447:web:c39f0fc7a5dbf4f3cecc12",
+  "apiKey": "AIzaSyCg8Wjnxp72nb4_Rvtd2TKxCU2ZyB3DM24",
+  "authDomain": "bustling-wharf-sbpf3.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-inkframeflipbook-d5d47250-87bb-416e-aace-7f4b7707e1cc",
+  "storageBucket": "bustling-wharf-sbpf3.firebasestorage.app",
+  "messagingSenderId": "403232623447",
   "measurementId": "",
-  "oAuthClientId": "628102040751-dikm78thdutk2sqsidgcidprj55fkljv.apps.googleusercontent.com",
+  "oAuthClientId": "403232623447-e6cokaal4v2geb5ku0u6ipuvj33fjoq1.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
