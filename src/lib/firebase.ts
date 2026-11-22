@@ -35,7 +35,20 @@ export async function authorizeGoogleDriveAccount(
     driveProvider.setCustomParameters({ prompt: 'select_account' });
   }
 
-  const result = await signInWithPopup(driveAuth, driveProvider);
+  let result;
+  try {
+    result = await signInWithPopup(driveAuth, driveProvider);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Jendela login Google Drive ditutup sebelum otorisasi selesai.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Popup diblokir peramban. Izinkan popup untuk situs ini lalu coba kembali.');
+    }
+    throw err instanceof Error ? err : new Error('Gagal membuka otorisasi Google Drive.');
+  }
+
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const accessToken = credential?.accessToken;
   const boundEmail = result.user?.email || loginEmail || 'google-drive-user';

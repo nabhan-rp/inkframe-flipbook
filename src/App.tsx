@@ -50,6 +50,8 @@ type ViewMode = 'TITLE' | 'CATALOG' | 'PLAYING' | 'BLOG' | 'PROFILE' | 'DEVELOPE
 function InkFrameApp() {
   const {
     profile,
+    authError,
+    clearAuthError,
     lang,
     setLang,
     loginWithGoogle,
@@ -1351,6 +1353,20 @@ function InkFrameApp() {
       )}
 
       <main className="flex-1">
+        {authError && (
+          <div className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-4">
+            <div className="bg-[#FDF1EE] border border-[#D9482B]/30 text-[#8F2814] rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                className="px-2 py-1 font-semibold hover:text-[#141619]"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
         {view === 'CATALOG' && (
           <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
             <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-[#141619]/10">

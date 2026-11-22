@@ -1,5 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, User } from 'firebase/auth';
 import { auth, googleAuthProvider } from './firebase';
 import type { AppLang, DbUserProfile, SystemCapabilities } from '../types/comic';
 
@@ -8,6 +8,8 @@ interface AuthContextValue {
   profile: DbUserProfile | null;
   idToken: string | null;
   loading: boolean;
+  authError: string | null;
+  clearAuthError: () => void;
   lang: AppLang;
   capabilities: SystemCapabilities;
   setLang: (lang: AppLang) => void;
@@ -35,8 +37,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<DbUserProfile | null>(null);
   const [idToken, setIdToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [lang, setLangState] = useState<AppLang>('id');
   const [capabilities, setCapabilities] = useState<SystemCapabilities>(DEFAULT_CAPABILITIES);
+  const loginInFlightRef = useRef(false);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
 
   const refreshCapabilities = useCallback(async () => {
     try {
@@ -142,10 +148,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithGoogle = useCallback(async () => {
-    await signInWithPopup(auth, googleAuthProvider);
-  }, []);
+    if (loginInFlightRef.current) return;
+    loginInFlightRef.current = true;
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleAuthProvider);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      // User closed or cancelled the popup — expected interactive cancellation, never throw uncaught error.
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        try {
+          await signInWithRedirect(auth, googleAuthProvider);
+          return;
+        } catch {
+          setAuthError(
+            lang === 'en'
+              ? 'Google sign-in popup was blocked by your browser. Please allow popups and try again.'
+              : 'Popup login Google diblokir peramban. Izinkan popup untuk situs ini lalu coba lagi.',
+          );
+          return;
+        }
+      }
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          lang === 'en'
+            ? 'This domain is not yet authorized in Firebase Authentication settings.'
+            : 'Domain ini belum didaftarkan di Authorized Domains Firebase Authentication.',
+        );
+        return;
+      }
+      setAuthError(
+        lang === 'en'
+          ? 'Unable to complete Google sign-in. Please try again.'
+          : 'Gagal menyelesaikan proses masuk dengan Google. Silakan coba lagi.',
+      );
+    } finally {
+      loginInFlightRef.current = false;
+    }
+  }, [lang]);
 
   const logout = useCallback(async () => {
+    setAuthError(null);
     await signOut(auth);
     setProfile(null);
     setIdToken(null);
@@ -174,6 +220,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profile,
         idToken,
         loading,
+        authError,
+        clearAuthError,
         lang,
         capabilities,
         setLang,
